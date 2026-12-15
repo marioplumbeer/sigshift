@@ -12,7 +12,7 @@ function setColumns(c) {
 const GATED = ['design', 'build', 'evals', 'review', 'postdeploy'];
 const WHO = { you: 'You', claude: 'Claude', auto: 'Auto-run', system: 'System' };
 
-const state = { tasks: [], sessions: [], task: null, route: { name: 'board' }, needs: false, session: '' };
+const state = { tasks: [], boards: [], boardId: Number(localStorage.getItem('sigshift.board')) || 0, sessions: [], task: null, route: { name: 'board' }, needs: false, session: '' };
 const $app = document.getElementById('app');
 const $dialog = document.getElementById('dialog');
 const $toast = document.getElementById('toast');
@@ -76,6 +76,52 @@ function ask({ title, label, multiline, confirm }) {
     $dialog.showModal();
     form.elements.v.focus();
   });
+}
+
+async function boardsDialog() {
+  const paint = (boards) => {
+    const rows = boards.map((b) => {
+      const why = boards.length === 1 ? 'The only board cannot be deleted' : b.tasks ? `Has ${b.tasks} task(s). Move or delete them first` : 'Delete board';
+      return `<div class="boardrow"><input type="text" data-board="${b.id}" value="${esc(b.name)}" maxlength="60" aria-label="Board name"><span class="note">${b.tasks} task${b.tasks === 1 ? '' : 's'}</span><button type="button" class="btn small" data-del="${b.id}" title="${esc(why)}"${boards.length === 1 || b.tasks ? ' disabled' : ''}>Delete</button></div>`;
+    }).join('');
+    $dialog.innerHTML = `<form method="dialog">
+      <h2>Boards</h2>
+      <p class="hint">Each board holds its own tasks, so Claude agents can work one board each. The first board takes tasks created without a board name. Columns are shared by all boards.</p>
+      <div class="cols-list">${rows}</div>
+      <div class="boardrow"><input type="text" data-new placeholder="New board name" maxlength="60" aria-label="New board name"><span></span><button type="button" class="btn outline small" data-add>Add</button></div>
+      <div class="btns"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" value="ok">Save names</button></div>
+    </form>`;
+    const form = $dialog.querySelector('form');
+    form.querySelector('[data-close]').addEventListener('click', () => $dialog.close());
+    const add = async () => {
+      const input = form.querySelector('[data-new]');
+      const name = input.value.trim();
+      if (!name) return;
+      const b = await act(() => api('POST', '/api/boards', { name }));
+      if (b) paint(await api('GET', '/api/boards'));
+    };
+    form.querySelector('[data-add]').addEventListener('click', add);
+    form.querySelector('[data-new]').addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), add()));
+    form.querySelectorAll('[data-del]').forEach((btn) =>
+      btn.addEventListener('click', async () => {
+        const b = boards.find((x) => x.id === Number(btn.dataset.del));
+        if (!(await confirmDialog(`Delete the empty board "${b.name}"?`, 'Delete'))) return boardsDialog();
+        await act(() => api('DELETE', `/api/boards/${b.id}`));
+        paint(await api('GET', '/api/boards'));
+        $dialog.showModal();
+      }),
+    );
+    form.addEventListener('submit', async () => {
+      for (const input of form.querySelectorAll('[data-board]')) {
+        const b = boards.find((x) => x.id === Number(input.dataset.board));
+        const name = input.value.trim();
+        if (name && name !== b.name) await act(() => api('PATCH', `/api/boards/${b.id}`, { name }));
+      }
+      load();
+    });
+  };
+  paint(await api('GET', '/api/boards'));
+  $dialog.showModal();
 }
 
 function columnsDialog() {
@@ -172,10 +218,16 @@ const MARK_TEXT = { you: 'You approved', auto: 'Auto-approved', wait: 'Waiting f
 
 // ---------- data ----------
 
+function selectBoard(id) {
+  state.boardId = id;
+  localStorage.setItem('sigshift.board', String(id));
+}
+const currentBoard = () => state.boards.find((b) => b.id === state.boardId);
+
 async function load() {
-  const [tasks, sessions, cols] = await Promise.all([api('GET', '/api/tasks'), api('GET', '/api/sessions'), api('GET', '/api/columns')]);
+  const [boards, sessions, cols] = await Promise.all([api('GET', '/api/boards'), api('GET', '/api/sessions'), api('GET', '/api/columns')]);
   setColumns(cols);
-  state.tasks = tasks;
+  state.boards = boards;
   state.sessions = sessions;
   if (state.route.name === 'task') {
     try {
@@ -185,7 +237,10 @@ async function load() {
       location.hash = '#/';
       return;
     }
+    if (state.task.board_id !== state.boardId) selectBoard(state.task.board_id); // Back to board returns to this task's board
   }
+  if (!boards.some((b) => b.id === state.boardId)) selectBoard(boards[0].id);
+  state.tasks = await api('GET', `/api/tasks?board=${state.boardId}`);
   render();
 }
 
@@ -266,13 +321,14 @@ function boardHtml() {
     return `<section class="col" data-stage="${id}" aria-label="${label}"><h3${movable ? ` class="movable" draggable="true" data-colhead="${id}" title="Drag to reorder"` : ''}><span>${label}</span><span class="count">${list.length}</span></h3><div class="stack">${list.map(cardHtml).join('')}</div></section>`;
   }).join('');
   const legend = `<div class="legend"><span>${ICON.you} You approved</span><span>${ICON.auto} Auto-approved</span><span>${ICON.wait} Waiting for you</span><span>${ICON.none} Not reached</span><span class="turn you">${TURN_ICON.you}Your turn</span><span class="turn claude">${TURN_ICON.claude}Claude's turn</span></div>`;
-  return `<header class="topbar"><h1>Board</h1>
+  return `<header class="topbar"><label class="boardpick"><span class="sr">Board</span><select data-change="filter-board" aria-label="Board">${state.boards.map((b) => `<option value="${b.id}"${b.id === state.boardId ? ' selected' : ''}>${esc(b.name)}${b.id !== state.boardId && b.waiting ? ` (${b.waiting} waiting)` : ''}</option>`).join('')}</select></label>
+    <button class="btn outline" data-action="manage-boards">Boards</button>
     <button class="needs-btn" data-action="toggle-needs" aria-pressed="${state.needs}">Needs you: ${needs}</button>
     <label class="field">Session <select data-change="filter-session"><option value="">All sessions</option>${options}</select></label>
     <button class="btn outline" data-action="rename-columns">Columns</button>
     <button class="btn primary" data-action="new-task">New task</button></header>
     ${banner}${legend}
-    ${state.tasks.length ? '' : '<p class="empty">No tasks yet. Create one, or ask Claude to with create_task.</p>'}
+    ${state.tasks.length ? '' : `<p class="empty">No tasks on this board yet. Create one, or ask Claude to with create_task (board: "${esc(currentBoard()?.name ?? '')}").</p>`}
     <main class="board">${cols}</main>`;
 }
 
@@ -348,11 +404,12 @@ function taskHtml(t) {
   const next = STAGES[idx + 1];
   const header = `<header class="topbar">
     <button class="link" data-action="back">${isSub ? 'Back to task' : 'Back to board'}</button>
-    <span class="note">Task ${t.id}</span>${turnPill(t)}<span style="margin-right:auto"></span>
+    <span class="note">Task ${t.id} · ${esc(t.board)}</span>${turnPill(t)}<span style="margin-right:auto"></span>
     ${
       isSub
         ? ''
-        : `<label class="row"><input type="checkbox" data-change="auto"${t.auto_run ? ' checked' : ''}> Auto-run, skip my approvals</label>
+        : `<label class="field">Board <select data-change="board">${state.boards.map((b) => `<option value="${b.id}"${b.id === t.board_id ? ' selected' : ''}>${esc(b.name)}</option>`).join('')}</select></label>
+           <label class="row"><input type="checkbox" data-change="auto"${t.auto_run ? ' checked' : ''}> Auto-run, skip my approvals</label>
            <label class="field">Stage <select data-change="stage">${STAGES.map(([id, l]) => `<option value="${id}"${id === t.stage ? ' selected' : ''}>${l}</option>`).join('')}</select></label>`
     }</header>`;
 
@@ -444,9 +501,10 @@ const actions = {
   'new-task': async () => {
     const title = await ask({ title: 'New task', label: 'Title', confirm: 'Create' });
     if (!title) return;
-    const t = await act(() => api('POST', '/api/tasks', { title }));
+    const t = await act(() => api('POST', '/api/tasks', { title, board: state.boardId }));
     if (t) location.hash = `#/task/${t.id}`;
   },
+  'manage-boards': () => boardsDialog(),
   'rename-columns': async () => {
     const names = await columnsDialog();
     if (names) await act(() => api('PUT', '/api/columns', names));
@@ -532,7 +590,7 @@ document.addEventListener('click', (e) => {
   actions[el.dataset.action]?.(el);
 });
 
-document.addEventListener('change', (e) => {
+document.addEventListener('change', async (e) => {
   const el = e.target;
   const kind = el.dataset?.change;
   if (!kind) {
@@ -543,6 +601,13 @@ document.addEventListener('change', (e) => {
   if (kind === 'item') return void act(() => api('PATCH', `/api/tasks/${taskId()}`, { set_items: [{ id: Number(el.dataset.item), done: el.checked }] }));
   if (kind === 'auto') return void post('auto', { on: el.checked });
   if (kind === 'stage') return void post('move', { stage: el.value });
+  if (kind === 'board') {
+    const to = Number(el.value);
+    const moved = await act(() => api('PATCH', `/api/tasks/${taskId()}`, { board: to }), `Moved to ${el.selectedOptions[0].textContent}`);
+    if (moved) selectBoard(to); // Back to board shows the board the task is on now
+    return;
+  }
+  if (kind === 'filter-board') return (selectBoard(Number(el.value)), load());
   if (kind === 'sub-status') return void act(() => api('PATCH', `/api/tasks/${el.dataset.sub}`, { status: el.value }));
 });
 

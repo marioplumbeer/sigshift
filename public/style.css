@@ -180,3 +180,10 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
 .col.col-dragging { opacity: .5; }
 .col.drop-before { box-shadow: -3px 0 0 var(--brand); }
 .col.drop-after { box-shadow: 3px 0 0 var(--brand); }
+
+/* boards */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.boardpick select { font-size: 18px; font-weight: 700; padding: 6px 10px; background: var(--surface); color: var(--text); border: 1px solid var(--line-strong); border-radius: 8px; max-width: 280px; }
+.boardrow { display: grid; grid-template-columns: 1fr 80px 76px; align-items: center; gap: 10px; }
+.boardrow .note { color: var(--text-2); font-size: 12px; text-align: right; }
+.boardrow .btn:disabled { opacity: .35; cursor: default; }

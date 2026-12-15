@@ -55,7 +55,7 @@ test('guard: foreign Host and foreign Origin are refused', async () => {
 test('MCP: tools are listed and the full gate loop works end to end', async () => {
   const client = await mcpClient();
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['advance_stage', 'attach_media', 'claim_task', 'create_task', 'get_task', 'list_tasks', 'log_progress', 'request_approval', 'update_task', 'wait_for_approval']);
+  assert.deepEqual(names, ['advance_stage', 'attach_media', 'claim_task', 'create_task', 'get_task', 'list_boards', 'list_tasks', 'log_progress', 'request_approval', 'update_task', 'wait_for_approval']);
   assert.ok(!names.some((n) => /approve$/.test(n) || n === 'send_back'), 'Claude must have no approve tool');
 
   const created = await call(client, 'create_task', { title: 'Gate loop', problem: 'p', checklist: ['a'] });
@@ -143,4 +143,32 @@ test('MCP attach_media by base64', async () => {
   const r = await call(client, 'attach_media', { task_id: t.data.id, filename: 'a.png', mime: 'image/png', base64: Buffer.from('png').toString('base64'), caption: 'proof' });
   assert.equal(r.data.media.kind, 'image');
   await client.close();
+});
+
+test('boards: REST manages them and MCP places tasks by board name', async () => {
+  const json = { 'content-type': 'application/json' };
+  const made = await fetch(base + '/api/boards', { method: 'POST', headers: json, body: JSON.stringify({ name: 'Bugfix' }) });
+  assert.equal(made.status, 201);
+  const board = await made.json();
+  assert.equal((await fetch(base + '/api/boards', { method: 'POST', headers: json, body: JSON.stringify({ name: 'bugfix' }) })).status, 409);
+
+  const client = await mcpClient();
+  const boards = await call(client, 'list_boards', {});
+  assert.deepEqual(boards.data.map((b: any) => b.name), ['Default', 'Bugfix']);
+
+  const t = await call(client, 'create_task', { title: 'Fix redirect', board: 'bugfix' });
+  assert.equal(t.data.board, 'Bugfix');
+  const bad = await call(client, 'create_task', { title: 'x', board: 'Nope' });
+  assert.equal(bad.isError, true);
+  assert.match(bad.text, /Default, Bugfix/);
+
+  const onBoard = await call(client, 'list_tasks', { board: 'Bugfix' });
+  assert.deepEqual(onBoard.data.map((x: any) => x.title), ['Fix redirect']);
+  const viaRest = await (await fetch(`${base}/api/tasks?board=${board.id}`)).json();
+  assert.equal(viaRest.length, 1);
+
+  assert.equal((await fetch(`${base}/api/boards/${board.id}`, { method: 'DELETE' })).status, 409); // not empty
+  await fetch(`${base}/api/tasks/${t.data.id}`, { method: 'DELETE' });
+  assert.equal((await fetch(`${base}/api/boards/${board.id}`, { method: 'DELETE' })).status, 200);
+  assert.equal((await fetch(`${base}/api/boards/${board.id}`, { method: 'PATCH', headers: json, body: '{"name":"x"}' })).status, 404);
 });

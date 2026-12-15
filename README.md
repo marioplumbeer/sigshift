@@ -37,9 +37,19 @@ Mario approves from the board. Claude has no approve tool. With Auto-run on, gat
 
 Every task read returns `next_action`, the one instruction Claude should follow. After `request_approval`, Claude calls `wait_for_approval`, which returns as soon as Mario acts. If the session is gone, Mario reopens it with Open session and Claude reads `get_task`.
 
+## Boards
+
+Each task lives on one board, so work can be kept apart (for example a Bugfix board and a Features board) and a Claude agent can be pointed at one of them. Mario creates, renames and deletes boards with the **Boards** button; the switcher in the header picks the board on screen. All boards share the same columns.
+
+- Claude passes the board name: `create_task { board: "Bugfix" }`, `list_tasks { board: "Bugfix" }`, `update_task { board: "Features" }` to move a task. Names are case-insensitive. An unknown name is refused with the list of real boards.
+- Without a name, a task goes to the first board (marked as the default in `list_boards`).
+- Subtasks stay on their parent's board; moving a task moves its subtasks.
+- A board can only be deleted when it has no tasks, and the last board cannot be deleted.
+- REST: `GET`/`POST /api/boards`, `PATCH`/`DELETE /api/boards/:id`, `GET /api/tasks?board=<id or name>`.
+
 ## MCP tools
 
-`list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`.
+`list_boards`, `list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`.
 
 `claim_task` links the session. Pass `host_session_id` (`$CLAUDE_CODE_HOST_SESSION_ID`, looks like `local_...`) so the board can open the session, and `resume_session_id` (`$CLAUDE_CODE_SESSION_ID`) for `claude --resume`. A task owned by another session is refused unless `swap: true`.
 
