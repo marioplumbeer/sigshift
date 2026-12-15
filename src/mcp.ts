@@ -1,0 +1,216 @@
+import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { z } from 'zod';
+import { KanbanError, MAX_MEDIA_BYTES } from './service.ts';
+import type { Kanban } from './service.ts';
+
+const DEFAULT_WAIT_SECONDS = 55;
+const MAX_WAIT_SECONDS = 300;
+
+type ToolResult = { content: Array<{ type: 'text'; text: string }>; isError?: boolean };
+
+function ok(value: unknown): ToolResult {
+  return { content: [{ type: 'text', text: JSON.stringify(value, null, 2) }] };
+}
+
+function fail(error: unknown): ToolResult {
+  const message = error instanceof KanbanError ? error.message : 'Something went wrong on the server.';
+  if (!(error instanceof KanbanError)) console.error(error);
+  return { content: [{ type: 'text', text: message }], isError: true };
+}
+
+/** Wrap a handler so every error becomes a readable tool error. */
+function safe<A>(fn: (args: A, extra: any) => Promise<unknown> | unknown) {
+  return async (args: A, extra: any): Promise<ToolResult> => {
+    try {
+      return ok(await fn(args, extra));
+    } catch (error) {
+      return fail(error);
+    }
+  };
+}
+
+async function fetchMedia(url: string): Promise<{ data: Buffer; mime: string; name: string }> {
+  const u = new URL(url);
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') throw new KanbanError('invalid', 'url must be http or https.');
+  const r = await fetch(u, { signal: AbortSignal.timeout(60000) });
+  if (!r.ok) throw new KanbanError('invalid', `Fetching the url failed with status ${r.status}.`);
+  const length = Number(r.headers.get('content-length') ?? 0);
+  if (length > MAX_MEDIA_BYTES) throw new KanbanError('invalid', 'The file is larger than 200 MB.');
+  const data = Buffer.from(await r.arrayBuffer());
+  return { data, mime: (r.headers.get('content-type') ?? 'application/octet-stream').split(';')[0]!, name: decodeURIComponent(u.pathname.split('/').pop() || 'file') };
+}
+
+export function createMcpServer(k: Kanban, publicUrl: string): McpServer {
+  const server = new McpServer({ name: 'sigshift', version: '0.1.0' });
+  const sessionOf = (id: number) => k.summary(id).session?.name ?? null;
+  const taskId = z.number().int().positive().describe('Task id');
+
+  server.registerTool(
+    'list_tasks',
+    {
+      description:
+        'List top-level tasks (subtasks are inside get_task). Each row has stage, gate, progress and next_action. Filter by stage, by tasks waiting for Mario, or by a session name or id.',
+      inputSchema: {
+        stage: z.enum(['backlog', 'design', 'build', 'evals', 'review', 'deploy', 'postdeploy', 'done']).optional(),
+        needs_approval: z.boolean().optional().describe('Only tasks waiting for Mario'),
+        session: z.string().optional().describe('Session name, host session id (local_...) or resume session id'),
+      },
+    },
+    safe((a: any) => k.list(a)),
+  );
+
+  server.registerTool(
+    'get_task',
+    {
+      description:
+        'Read one task: problem, solution, acceptance criteria, testing, checklist, subtasks, media, activity and marks. The field next_action says exactly what to do next. Read it first, every time you resume a task.',
+      inputSchema: { task_id: taskId },
+    },
+    safe((a: any) => k.view(a.task_id)),
+  );
+
+  server.registerTool(
+    'create_task',
+    {
+      description:
+        'Create a task in Backlog, or a subtask when parent_id is set (a subtask has no gates and no board card). Fill problem, solution, criteria and testing so Mario can review the plan.',
+      inputSchema: {
+        title: z.string().min(1).max(300),
+        problem: z.string().optional(),
+        solution: z.string().optional(),
+        testing: z.string().optional(),
+        criteria: z.array(z.string()).optional().describe('Acceptance criteria, one per entry'),
+        checklist: z.array(z.string()).optional().describe('Steps to bring the task to completion'),
+        parent_id: z.number().int().positive().optional().describe('Make this a subtask of that task'),
+      },
+    },
+    safe((a: any) => k.createTask(a, 'claude')),
+  );
+
+  server.registerTool(
+    'update_task',
+    {
+      description:
+        'Edit a task: title, problem, solution, testing; add acceptance criteria or checklist items; tick items with set_items; remove items. For a subtask, set status to todo, doing or done. This cannot change stage or approval; use request_approval for that.',
+      inputSchema: {
+        task_id: taskId,
+        title: z.string().optional(),
+        problem: z.string().optional(),
+        solution: z.string().optional(),
+        testing: z.string().optional(),
+        status: z.enum(['todo', 'doing', 'done']).optional().describe('Subtasks only'),
+        add_criteria: z.array(z.string()).optional(),
+        add_checklist: z.array(z.string()).optional(),
+        set_items: z.array(z.object({ id: z.number().int(), done: z.boolean().optional(), text: z.string().optional() })).optional(),
+        remove_items: z.array(z.number().int()).optional(),
+      },
+    },
+    safe(({ task_id, ...patch }: any) => k.updateTask(task_id, patch, 'claude', sessionOf(task_id))),
+  );
+
+  server.registerTool(
+    'claim_task',
+    {
+      description:
+        'Link THIS Claude session to a task. A task in Backlog moves to Design. Pass your session name (a short label) and your ids so Mario can open this session from the board: host_session_id is the env var CLAUDE_CODE_HOST_SESSION_ID (looks like local_...), resume_session_id is CLAUDE_CODE_SESSION_ID. Read them with: echo $CLAUDE_CODE_HOST_SESSION_ID $CLAUDE_CODE_SESSION_ID. If another session owns the task this is refused and the owner is named; only pass swap: true when Mario asked you to take it over.',
+      inputSchema: {
+        task_id: taskId,
+        session_name: z.string().min(1).max(120),
+        host_session_id: z.string().optional(),
+        resume_session_id: z.string().optional(),
+        swap: z.boolean().optional().describe('Take over a task owned by another session'),
+      },
+    },
+    safe((a: any) =>
+      k.claim(a.task_id, { name: a.session_name, host_session_id: a.host_session_id, resume_session_id: a.resume_session_id }, { swap: a.swap }, 'claude'),
+    ),
+  );
+
+  server.registerTool(
+    'log_progress',
+    {
+      description: 'Add a progress update to the task activity log. Short and factual: what you did, what you found, what is next.',
+      inputSchema: { task_id: taskId, text: z.string().min(1).max(5000) },
+    },
+    safe((a: any) => k.logProgress(a.task_id, a.text, 'claude', sessionOf(a.task_id))),
+  );
+
+  server.registerTool(
+    'attach_media',
+    {
+      description: `Attach an image, video, audio or other file to a task. Give either url (http or https, fetched by the server) or base64. For a local file the easiest way is curl: curl -sS -X POST -H 'Content-Type: <mime>' --data-binary @FILE '${publicUrl}/api/tasks/<id>/media?filename=<name>'`,
+      inputSchema: {
+        task_id: taskId,
+        filename: z.string().optional(),
+        url: z.string().optional(),
+        base64: z.string().optional(),
+        mime: z.string().optional().describe('For example image/png, video/mp4, audio/mpeg'),
+        caption: z.string().optional(),
+      },
+    },
+    safe(async (a: any) => {
+      let data: Buffer;
+      let mime = a.mime ?? 'application/octet-stream';
+      let name = a.filename ?? 'file';
+      if (a.url) {
+        const f = await fetchMedia(a.url);
+        data = f.data;
+        if (!a.mime) mime = f.mime;
+        if (!a.filename) name = f.name;
+      } else if (a.base64) {
+        data = Buffer.from(a.base64, 'base64');
+      } else {
+        throw new KanbanError('invalid', 'Give either url or base64.');
+      }
+      const { media_id, task } = k.addMedia(a.task_id, { filename: name, mime, data, caption: a.caption }, 'claude', sessionOf(a.task_id));
+      return { media_id, media: task.media.find((x) => x.id === media_id) };
+    }),
+  );
+
+  server.registerTool(
+    'request_approval',
+    {
+      description:
+        'Say the current stage is finished and ask Mario to approve it. Put what you did and the evidence in summary. Only works in Design, Build, Evals, Review and Post-deploy. With Auto-run on it is approved at once. Afterwards call wait_for_approval.',
+      inputSchema: { task_id: taskId, summary: z.string().optional().describe('What you did, with evidence') },
+    },
+    safe((a: any) => k.requestApproval(a.task_id, a.summary ?? '', 'claude', sessionOf(a.task_id))),
+  );
+
+  server.registerTool(
+    'wait_for_approval',
+    {
+      description: `Wait until Mario approves or sends the stage back. Returns the updated task; follow its next_action. If timed_out is true nothing happened yet: call it again. Waits up to ${DEFAULT_WAIT_SECONDS} seconds by default (max ${MAX_WAIT_SECONDS}). If you stop instead, Mario can reopen this session and you read get_task.`,
+      inputSchema: { task_id: taskId, timeout_seconds: z.number().int().min(1).max(MAX_WAIT_SECONDS).optional() },
+    },
+    safe(async (a: any, extra: any) => {
+      const ms = (a.timeout_seconds ?? DEFAULT_WAIT_SECONDS) * 1000;
+      const token = extra?._meta?.progressToken;
+      let n = 0;
+      const beat = token
+        ? setInterval(() => {
+            extra
+              .sendNotification({ method: 'notifications/progress', params: { progressToken: token, progress: ++n, message: 'Waiting for Mario' } })
+              .catch(() => {});
+          }, 10000)
+        : null;
+      try {
+        const { timed_out, task } = await k.waitForApproval(a.task_id, ms);
+        return { timed_out, task };
+      } finally {
+        if (beat) clearInterval(beat);
+      }
+    }),
+  );
+
+  server.registerTool(
+    'advance_stage',
+    {
+      description: 'Move a task from Deploy to Post-deploy once it is deployed. Deploy has no approval gate. Not valid in other stages.',
+      inputSchema: { task_id: taskId },
+    },
+    safe((a: any) => k.advanceStage(a.task_id, 'claude', sessionOf(a.task_id))),
+  );
+
+  return server;
+}

@@ -1,0 +1,54 @@
+# sigshift
+
+A small local kanban board that Claude sessions use through MCP. One container, no login, data kept in the `./data` folder next to `compose.yaml`.
+
+`data/kanban.db` is the SQLite database and `data/media/` holds uploaded files. Back up by copying the folder (stop the container first for a clean copy). `data/` is git-ignored.
+
+## Run
+
+```bash
+docker compose up -d --build
+```
+
+- Board: http://localhost:7410
+- MCP endpoint: http://localhost:7410/mcp (streamable HTTP)
+- Bound to `127.0.0.1` only. Requests with a foreign `Host` or `Origin` are refused, so other websites cannot click Approve.
+
+## Connect Claude Code
+
+```bash
+claude mcp add --transport http --scope user sigshift http://localhost:7410/mcp
+```
+
+## How a task moves
+
+Stages: Backlog, Design, Build, Evals, Review, Deploy, Post-deploy, Done.
+Design, Build, Evals, Review and Post-deploy end in an approval gate.
+
+Drag a column header on the board to reorder it. The **Columns** button renames them (and reorders with arrows). Backlog stays first and Done last. The order is the workflow: approving a column moves the task to the next one. Send back goes to Build when Build comes earlier, otherwise the column repeats. Names and order are saved in the database and returned to Claude (`stage_label`, `next_action`). The same settings are available at `GET`/`PUT /api/columns` (`{"labels": {"design": "Plan"}, "order": [...]}`).
+
+| Gate status | Who sets it | Meaning |
+|---|---|---|
+| `working` | Claude | Doing the stage's work |
+| `awaiting_approval` | Claude (`request_approval`) | Finished, waiting for Mario |
+| `changes_requested` | Mario (Send back, note required) | Redo the stage |
+
+Mario approves from the board. Claude has no approve tool. With Auto-run on, gates pass by themselves and the board marks them as auto-approved.
+
+Every task read returns `next_action`, the one instruction Claude should follow. After `request_approval`, Claude calls `wait_for_approval`, which returns as soon as Mario acts. If the session is gone, Mario reopens it with Open session and Claude reads `get_task`.
+
+## MCP tools
+
+`list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`.
+
+`claim_task` links the session. Pass `host_session_id` (`$CLAUDE_CODE_HOST_SESSION_ID`, looks like `local_...`) so the board can open the session, and `resume_session_id` (`$CLAUDE_CODE_SESSION_ID`) for `claude --resume`. A task owned by another session is refused unless `swap: true`.
+
+## Develop
+
+```bash
+npm install
+npm test
+DATA_DIR=./data npm start
+```
+
+Node 24 or newer. No build step: Node runs the TypeScript directly and uses its built-in SQLite.

@@ -1,0 +1,12 @@
+name: sigshift
+
+services:
+  sigshift:
+    build: .
+    image: sigshift
+    container_name: sigshift
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:7410:7410"
+    volumes:
+      - ./data:/data
