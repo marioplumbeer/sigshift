@@ -247,3 +247,11 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
   .colrow { grid-template-columns: 16px 1fr 76px; gap: 6px; }
   #toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
+
+/* token usage */
+.usagechip { align-self: flex-start; font-size: 12px; padding: 2px 8px; border-radius: 10px; border: 1px solid var(--line); color: var(--text-3); }
+.usagewrap { overflow-x: auto; }
+table.usage { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+table.usage th, table.usage td { text-align: right; padding: 4px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+table.usage th:first-child, table.usage td:first-child { text-align: left; }
+table.usage th { color: var(--text-3); font-weight: 500; }
