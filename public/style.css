@@ -187,3 +187,63 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
 .boardrow { display: grid; grid-template-columns: 1fr 80px 76px; align-items: center; gap: 10px; }
 .boardrow .note { color: var(--text-2); font-size: 12px; text-align: right; }
 .boardrow .btn:disabled { opacity: .35; cursor: default; }
+
+/* column jump strip: shown on phones only */
+.jump { display: none; }
+
+/* phones */
+@media (max-width: 720px) {
+  input, select, textarea { font-size: 16px; } /* stops iOS from zooming into fields */
+
+  /* board header: board picker on top, filters below, New task floats */
+  .topbar { gap: 8px; padding: 10px 16px; }
+  .topbar .boardpick { flex: 1 1 150px; min-width: 0; order: 1; }
+  .topbar .boardpick select { width: 100%; max-width: none; }
+  .topbar [data-action=manage-boards] { order: 2; padding: 0 12px; }
+  .topbar [data-action=rename-columns] { order: 3; padding: 0 12px; }
+  .topbar .needs-btn { order: 4; }
+  .topbar .needs-btn { flex: none; }
+  .topbar .field { order: 5; flex: 1 1 160px; min-width: 0; }
+  .topbar .field select { flex: 1; min-width: 0; }
+  .topbar [data-action=new-task] { position: fixed; right: 16px; bottom: calc(16px + env(safe-area-inset-bottom)); z-index: 6; border-radius: 999px; padding: 0 22px; box-shadow: 0 6px 20px rgba(0, 0, 0, .55); }
+
+  .legend { flex-wrap: nowrap; overflow-x: auto; gap: 16px; padding-top: 10px; padding-bottom: 10px; font-size: 13px; white-space: nowrap; scrollbar-width: none; }
+  .legend::-webkit-scrollbar { display: none; }
+  .banner { margin: 12px 16px 0; }
+
+  .jump { display: flex; gap: 8px; overflow-x: auto; padding: 8px 16px; position: sticky; top: 0; z-index: 4; background: var(--page); border-bottom: 1px solid var(--line); scrollbar-width: none; }
+  .jump::-webkit-scrollbar { display: none; }
+  .jump button { flex: none; min-height: 40px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--text-2); font-weight: 600; cursor: pointer; white-space: nowrap; }
+  .jump button b { margin-left: 4px; color: var(--text-3); font-weight: 600; }
+  .jump button[aria-current] { background: var(--primary); border-color: var(--brand); color: #fff; }
+
+  .board { grid-template-columns: none; grid-auto-flow: column; grid-auto-columns: 86vw; scroll-snap-type: x mandatory; scroll-padding: 0 16px; padding: 12px 16px calc(96px + env(safe-area-inset-bottom)); gap: 12px; }
+  .col { scroll-snap-align: start; }
+  .col h3.movable { cursor: default; }
+
+  /* task page */
+  .topbar:has(.crumb, [data-action=back]) { display: grid; grid-template-columns: 1fr 1fr; align-items: center; }
+  .topbar [data-action=back] { grid-column: 1; justify-self: start; }
+  .topbar:has([data-action=back]) > .note { grid-column: 2; justify-self: end; }
+  .topbar:has([data-action=back]) > span[style] { display: none; }
+  .topbar:has([data-action=back]) > .turn { grid-column: 1 / -1; justify-self: start; }
+  .topbar:has([data-action=back]) > label { grid-column: 1 / -1; }
+  .topbar:has([data-action=back]) > label.field { justify-content: space-between; }
+  .topbar:has([data-action=back]) > label.field select { min-width: 55%; }
+  .stagebar { flex-wrap: nowrap; overflow-x: auto; padding: 12px 16px 8px; scrollbar-width: none; }
+  .stagebar::-webkit-scrollbar { display: none; }
+  .stagebar > div { flex: 0 0 104px; }
+  .attn { padding: 12px 16px; }
+  .attn .btns .btn { flex: 1 1 auto; }
+  .title-input { font-size: 22px; min-height: 48px; }
+  .wrap { gap: 24px; }
+  .side { flex-basis: 100%; min-width: 0; }
+  .media { grid-template-columns: 1fr; }
+
+  dialog { width: calc(100vw - 24px); max-height: calc(100dvh - 24px); overflow-y: auto; padding: 16px; }
+  dialog .btns { flex-wrap: wrap; }
+  .boardrow { grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; }
+  .boardrow .btn { padding: 0 12px; }
+  .colrow { grid-template-columns: 16px 1fr 76px; gap: 6px; }
+  #toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
+}
