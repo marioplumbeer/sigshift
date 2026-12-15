@@ -170,9 +170,22 @@ function jsonOnly(req: IncomingMessage) {
 async function api(req: IncomingMessage, res: ServerResponse, url: URL, k: Kanban, method: string, path: string) {
   const q = url.searchParams;
   if (path === '/api/tasks' && method === 'GET') {
-    return sendJson(res, 200, k.list({ stage: q.get('stage') ?? undefined, needs_approval: q.get('needs_approval') === '1', session: q.get('session') ?? undefined }));
+    return sendJson(res, 200, k.list({ board: q.get('board') ?? undefined, stage: q.get('stage') ?? undefined, needs_approval: q.get('needs_approval') === '1', session: q.get('session') ?? undefined }));
   }
   if (path === '/api/sessions' && method === 'GET') return sendJson(res, 200, k.sessions());
+  if (path === '/api/boards' && method === 'GET') return sendJson(res, 200, k.boards());
+  if (path === '/api/boards' && method === 'POST') {
+    jsonOnly(req);
+    return sendJson(res, 201, k.createBoard((await readJson(req)).name));
+  }
+  const bm = /^\/api\/boards\/(\d+)$/.exec(path);
+  if (bm) {
+    if (method === 'PATCH') {
+      jsonOnly(req);
+      return sendJson(res, 200, k.renameBoard(Number(bm[1]), (await readJson(req)).name));
+    }
+    if (method === 'DELETE') return k.deleteBoard(Number(bm[1])), sendJson(res, 200, { ok: true });
+  }
   if (path === '/api/columns' && method === 'GET') return sendJson(res, 200, k.columns());
   if (path === '/api/columns' && method === 'PUT') {
     jsonOnly(req);

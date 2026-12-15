@@ -46,11 +46,22 @@ export function createMcpServer(k: Kanban, publicUrl: string): McpServer {
   const taskId = z.number().int().positive().describe('Task id');
 
   server.registerTool(
+    'list_boards',
+    {
+      description:
+        'List the boards. Each board holds its own tasks (for example one for bug fixes and one for new features). Mario creates boards; use the board name in list_tasks and create_task. The first board is the default.',
+      inputSchema: {},
+    },
+    safe(() => k.boards()),
+  );
+
+  server.registerTool(
     'list_tasks',
     {
       description:
-        'List top-level tasks (subtasks are inside get_task). Each row has stage, gate, progress and next_action. Filter by stage, by tasks waiting for Mario, or by a session name or id.',
+        'List top-level tasks (subtasks are inside get_task). Each row has board, stage, gate, progress and next_action. Filter by board, stage, by tasks waiting for Mario, or by a session name or id. If you work one board, pass its name so you only see its tasks.',
       inputSchema: {
+        board: z.string().optional().describe('Board name (see list_boards). Omit to see every board.'),
         stage: z.enum(['backlog', 'design', 'build', 'evals', 'review', 'deploy', 'postdeploy', 'done']).optional(),
         needs_approval: z.boolean().optional().describe('Only tasks waiting for Mario'),
         session: z.string().optional().describe('Session name, host session id (local_...) or resume session id'),
@@ -81,7 +92,8 @@ export function createMcpServer(k: Kanban, publicUrl: string): McpServer {
         testing: z.string().optional(),
         criteria: z.array(z.string()).optional().describe('Acceptance criteria, one per entry'),
         checklist: z.array(z.string()).optional().describe('Steps to bring the task to completion'),
-        parent_id: z.number().int().positive().optional().describe('Make this a subtask of that task'),
+        parent_id: z.number().int().positive().optional().describe('Make this a subtask of that task; it stays on its parent\'s board'),
+        board: z.string().optional().describe('Board name (see list_boards). Omit for the default board. A bug fix belongs on the bugs board, not the features board.'),
       },
     },
     safe((a: any) => k.createTask(a, 'claude')),
@@ -99,6 +111,7 @@ export function createMcpServer(k: Kanban, publicUrl: string): McpServer {
         solution: z.string().optional(),
         testing: z.string().optional(),
         status: z.enum(['todo', 'doing', 'done']).optional().describe('Subtasks only'),
+        board: z.string().optional().describe('Move the task (and its subtasks) to this board'),
         add_criteria: z.array(z.string()).optional(),
         add_checklist: z.array(z.string()).optional(),
         set_items: z.array(z.object({ id: z.number().int(), done: z.boolean().optional(), text: z.string().optional() })).optional(),

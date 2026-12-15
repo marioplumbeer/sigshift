@@ -66,6 +66,13 @@ CREATE TABLE IF NOT EXISTS media (
 );
 CREATE INDEX IF NOT EXISTS media_task ON media(task_id);
 
+CREATE TABLE IF NOT EXISTS boards (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+  position REAL NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -79,7 +86,22 @@ export function openDb(path: string): DatabaseSync {
   db.exec('PRAGMA foreign_keys = ON');
   db.exec('PRAGMA busy_timeout = 5000');
   db.exec(SCHEMA);
+  ensureBoards(db);
   return db;
+}
+
+/** Every task belongs to a board. Makes sure the column exists and a first board holds any task without one. */
+function ensureBoards(db: DatabaseSync) {
+  const cols = db.prepare('PRAGMA table_info(tasks)').all() as Array<{ name: string }>;
+  if (!cols.some((c) => c.name === 'board_id')) {
+    db.exec('ALTER TABLE tasks ADD COLUMN board_id INTEGER REFERENCES boards(id)');
+  }
+  db.exec('CREATE INDEX IF NOT EXISTS tasks_board ON tasks(board_id)');
+  if (!db.prepare('SELECT 1 FROM boards LIMIT 1').get()) {
+    db.prepare('INSERT INTO boards (name, position, created_at) VALUES (?, 1, ?)').run('Default', new Date().toISOString());
+  }
+  const first = db.prepare('SELECT id FROM boards ORDER BY position, id LIMIT 1').get() as { id: number };
+  db.prepare('UPDATE tasks SET board_id = ? WHERE board_id IS NULL').run(first.id);
 }
 
 /** Run `fn` in a transaction; roll back if it throws. */

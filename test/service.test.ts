@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { openDb } from '../src/db.ts';
 import { Kanban, KanbanError } from '../src/service.ts';
 import { marksForMove, nextAction, sendBackTarget, turn } from '../src/machine.ts';
@@ -308,4 +309,73 @@ test('machine: send back and marks follow a custom order', () => {
   assert.deepEqual(marksForMove('design', 'build', buildLater), { mark: ['design', 'review'], clear: [] });
   assert.deepEqual(marksForMove('evals', 'review', buildLater), { mark: [], clear: ['build', 'evals', 'review', 'postdeploy'] });
   assert.match(nextAction({ stage: 'deploy', gate: 'working', auto_run: false, feedback: '' }, undefined, buildLater), /move to Post-deploy/);
+});
+
+test('boards: default board, create, name rules, task placement, filtering, subtasks follow', () => {
+  const k = fresh();
+  assert.deepEqual(k.boards().map((b) => b.name), ['Default']);
+  const bugs = k.createBoard('Bugfix');
+  const feat = k.createBoard('Features');
+  throwsCode(() => k.createBoard('bugfix'), 'conflict'); // names are unique, ignoring case
+  throwsCode(() => k.createBoard('  '), 'invalid');
+
+  const a = k.createTask({ title: 'no board named' }, 'claude');
+  assert.equal(a.board, 'Default');
+  const b = k.createTask({ title: 'crash on save', board: 'bugfix' }, 'claude'); // by name, any case
+  assert.equal(b.board, 'Bugfix');
+  assert.match(b.activity[0]!.text, /Bugfix/);
+  const c = k.createTask({ title: 'dark mode', board: feat.id }, 'you'); // by id
+  assert.equal(c.board, 'Features');
+  throwsCode(() => k.createTask({ title: 'x', board: 'Nope' }, 'claude'), 'not_found');
+  try {
+    k.createTask({ title: 'x', board: 'Nope' }, 'claude');
+  } catch (e) {
+    assert.match((e as Error).message, /Default, Bugfix, Features/); // the error lists the boards
+  }
+
+  assert.deepEqual(k.list({ board: 'Bugfix' }).map((t) => t.title), ['crash on save']);
+  assert.deepEqual(k.list({ board: String(feat.id) }).map((t) => t.title), ['dark mode']);
+  assert.equal(k.list().length, 3);
+
+  const sub = k.createTask({ title: 'repro', parent_id: b.id }, 'claude');
+  assert.equal(sub.board, 'Bugfix'); // a subtask is on its parent's board
+  throwsCode(() => k.createTask({ title: 'y', parent_id: b.id, board: 'Features' }, 'claude'), 'invalid');
+  throwsCode(() => k.updateTask(sub.id, { board: 'Features' }, 'claude'), 'invalid');
+
+  k.updateTask(b.id, { board: 'Features' }, 'claude'); // moving a task moves its subtasks
+  assert.equal(k.view(b.id).board, 'Features');
+  assert.equal(k.view(sub.id).board, 'Features');
+  assert.match(k.view(b.id).activity[0]!.text, /Moved from Bugfix to Features/);
+  assert.deepEqual(k.boards().map((x) => [x.name, x.tasks]), [['Default', 1], ['Bugfix', 0], ['Features', 2]]);
+  assert.equal(bugs.tasks, 0);
+});
+
+test('boards: rename and delete rules, waiting counts', () => {
+  const k = fresh();
+  const one = k.createBoard('One');
+  const t = k.createTask({ title: 't', board: 'One' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  k.requestApproval(t.id, 'ready', 'claude');
+  assert.equal(k.boards().find((b) => b.name === 'One')!.waiting, 1);
+  assert.equal(k.boards().find((b) => b.name === 'Default')!.waiting, 0);
+
+  assert.equal(k.renameBoard(one.id, 'Uno').name, 'Uno');
+  throwsCode(() => k.renameBoard(one.id, 'default'), 'conflict');
+  throwsCode(() => k.deleteBoard(one.id), 'conflict'); // still has a task
+  k.deleteTask(t.id);
+  k.deleteBoard(one.id);
+  assert.deepEqual(k.boards().map((b) => b.name), ['Default']);
+  throwsCode(() => k.deleteBoard(1), 'conflict'); // the only board stays
+});
+
+test('boards: a database with tasks and no boards gets a Default board holding them', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'kanban-'));
+  const path = join(dir, 'k.db');
+  const raw = new DatabaseSync(path);
+  raw.exec(`CREATE TABLE tasks (id INTEGER PRIMARY KEY AUTOINCREMENT, parent_id INTEGER, title TEXT NOT NULL, problem TEXT NOT NULL DEFAULT '', solution TEXT NOT NULL DEFAULT '', testing TEXT NOT NULL DEFAULT '', stage TEXT NOT NULL DEFAULT 'backlog', gate TEXT NOT NULL DEFAULT 'working', status TEXT NOT NULL DEFAULT 'todo', auto_run INTEGER NOT NULL DEFAULT 0, feedback TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '', session_name TEXT, host_session_id TEXT, resume_session_id TEXT, position REAL NOT NULL DEFAULT 0, created_at TEXT NOT NULL, updated_at TEXT NOT NULL)`);
+  raw.prepare(`INSERT INTO tasks (title, created_at, updated_at) VALUES ('old task', 'x', 'x')`).run();
+  raw.close();
+  const k = new Kanban(openDb(path), dir);
+  assert.deepEqual(k.boards().map((b) => [b.name, b.tasks]), [['Default', 1]]);
+  assert.equal(k.list()[0]!.board, 'Default');
 });

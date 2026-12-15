@@ -125,6 +125,85 @@ export class Kanban {
     return this.columns();
   }
 
+  // ---------- boards ----------
+
+  boards() {
+    const rows = this.db
+      .prepare(
+        `SELECT b.id, b.name,
+                COUNT(t.id) AS tasks,
+                COALESCE(SUM(t.gate = 'awaiting_approval' AND t.stage != 'backlog'), 0) AS waiting
+         FROM boards b LEFT JOIN tasks t ON t.board_id = b.id AND t.parent_id IS NULL
+         GROUP BY b.id ORDER BY b.position, b.id`,
+      )
+      .all() as Row[];
+    return rows.map((r, i) => ({
+      id: r.id as number,
+      name: r.name as string,
+      tasks: Number(r.tasks),
+      waiting: Number(r.waiting),
+      is_default: i === 0,
+    }));
+  }
+
+  /** The board that takes tasks created without naming one: the first in the list. */
+  defaultBoard(): { id: number; name: string } {
+    const b = this.boards()[0]!;
+    return { id: b.id, name: b.name };
+  }
+
+  /** Find a board by id or by name (case-insensitive). */
+  boardRef(ref: unknown): { id: number; name: string } {
+    const all = this.boards();
+    const key = typeof ref === 'string' ? ref.trim() : ref;
+    const hit = all.find((b) =>
+      typeof key === 'number' || (typeof key === 'string' && /^\d+$/.test(key))
+        ? b.id === Number(key)
+        : typeof key === 'string' && b.name.toLowerCase() === key.toLowerCase(),
+    );
+    if (!hit) {
+      throw new KanbanError('not_found', `Board "${String(ref)}" not found. Boards: ${all.map((b) => b.name).join(', ')}.`);
+    }
+    return { id: hit.id, name: hit.name };
+  }
+
+  private boardName(raw: unknown): string {
+    const name = clean(raw, 'name', 60).trim();
+    if (!name) throw new KanbanError('invalid', 'A board needs a name.');
+    return name;
+  }
+
+  private boardNameTaken(name: string, exceptId = 0): boolean {
+    return !!this.db.prepare('SELECT 1 FROM boards WHERE name = ? AND id != ?').get(name, exceptId);
+  }
+
+  createBoard(rawName: unknown) {
+    const name = this.boardName(rawName);
+    if (this.boardNameTaken(name)) throw new KanbanError('conflict', `A board called "${name}" already exists.`);
+    const pos = (this.db.prepare('SELECT COALESCE(MAX(position), 0) AS p FROM boards').get() as Row).p as number;
+    const res = this.db.prepare('INSERT INTO boards (name, position, created_at) VALUES (?,?,?)').run(name, pos + 1, this.now());
+    this.events.emit('change', { taskId: 0 });
+    return this.boards().find((b) => b.id === Number(res.lastInsertRowid))!;
+  }
+
+  renameBoard(id: number, rawName: unknown) {
+    const board = this.boardRef(id);
+    const name = this.boardName(rawName);
+    if (this.boardNameTaken(name, board.id)) throw new KanbanError('conflict', `A board called "${name}" already exists.`);
+    this.db.prepare('UPDATE boards SET name = ? WHERE id = ?').run(name, board.id);
+    this.events.emit('change', { taskId: 0 });
+    return this.boards().find((b) => b.id === board.id)!;
+  }
+
+  deleteBoard(id: number) {
+    const board = this.boardRef(id);
+    const b = this.boards().find((x) => x.id === board.id)!;
+    if (this.boards().length === 1) throw new KanbanError('conflict', 'This is the only board. Create another before deleting it.');
+    if (b.tasks > 0) throw new KanbanError('conflict', `"${b.name}" still has ${b.tasks} task(s). Move or delete them first.`);
+    this.db.prepare('DELETE FROM boards WHERE id = ?').run(board.id);
+    this.events.emit('change', { taskId: 0 });
+  }
+
   // ---------- helpers ----------
 
   private now(): string {
@@ -229,11 +308,17 @@ export class Kanban {
     };
   }
 
+  private boardNameOf(id: number): string {
+    return ((this.db.prepare('SELECT name FROM boards WHERE id = ?').get(id) as Row | undefined)?.name as string) ?? '';
+  }
+
   private base(r: Row) {
     const stage = r.stage as Stage;
     return {
       id: r.id as number,
       parent_id: (r.parent_id ?? null) as number | null,
+      board_id: r.board_id as number,
+      board: this.boardNameOf(r.board_id as number),
       title: r.title as string,
       stage,
       stage_label: this.labels[stage],
@@ -266,9 +351,13 @@ export class Kanban {
     return { ...this.base(r), ...this.counts(id), last_activity: this.lastActivity(id), position: r.position as number };
   }
 
-  list(filter: { stage?: string; needs_approval?: boolean; session?: string } = {}) {
+  list(filter: { stage?: string; needs_approval?: boolean; session?: string; board?: string | number } = {}) {
     const where = ['parent_id IS NULL'];
     const args: Array<string | number> = [];
+    if (filter.board !== undefined && filter.board !== '') {
+      where.push('board_id = ?');
+      args.push(this.boardRef(filter.board).id);
+    }
     if (filter.stage) {
       if (!m.isStage(filter.stage)) throw new KanbanError('invalid', `Unknown stage "${filter.stage}"`);
       where.push('stage = ?');
@@ -355,6 +444,7 @@ export class Kanban {
       solution?: string;
       testing?: string;
       parent_id?: number | null;
+      board?: string | number;
       criteria?: string[];
       checklist?: string[];
       auto_run?: boolean;
@@ -366,19 +456,27 @@ export class Kanban {
     if (!title) throw new KanbanError('invalid', 'title is required');
     const id = tx(this.db, () => {
       let parentId: number | null = null;
+      let boardId = this.defaultBoard().id;
       if (input.parent_id) {
         const p = this.row(input.parent_id);
         if (p.parent_id) throw new KanbanError('invalid', 'A subtask cannot have subtasks.');
         parentId = p.id;
+        boardId = p.board_id as number;
+        if (input.board !== undefined && this.boardRef(input.board).id !== boardId) {
+          throw new KanbanError('invalid', 'A subtask stays on its parent\'s board.');
+        }
+      } else if (input.board !== undefined && input.board !== '') {
+        boardId = this.boardRef(input.board).id;
       }
       const now = this.now();
       const res = this.db
         .prepare(
-          `INSERT INTO tasks (parent_id, title, problem, solution, testing, stage, auto_run, position, created_at, updated_at)
-           VALUES (?,?,?,?,?,?,?,?,?,?)`,
+          `INSERT INTO tasks (parent_id, board_id, title, problem, solution, testing, stage, auto_run, position, created_at, updated_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?)`,
         )
         .run(
           parentId,
+          boardId,
           title,
           clean(input.problem ?? '', 'problem'),
           clean(input.solution ?? '', 'solution'),
@@ -392,7 +490,7 @@ export class Kanban {
       const taskId = Number(res.lastInsertRowid);
       this.insertItems(taskId, 'criteria', input.criteria ?? []);
       this.insertItems(taskId, 'checklist', input.checklist ?? []);
-      this.log(taskId, actor, 'created', parentId ? 'Subtask created.' : 'Task created.', sessionName);
+      this.log(taskId, actor, 'created', parentId ? 'Subtask created.' : `Task created on ${this.boardNameOf(boardId)}.`, sessionName);
       if (parentId) {
         this.log(parentId, actor, 'subtask', `Subtask added: ${title}`, sessionName);
         this.touch(parentId);
@@ -422,6 +520,7 @@ export class Kanban {
       solution?: string;
       testing?: string;
       status?: string;
+      board?: string | number;
       add_criteria?: string[];
       add_checklist?: string[];
       set_items?: Array<{ id: number; done?: boolean; text?: string }>;
@@ -451,6 +550,15 @@ export class Kanban {
           this.db.prepare('UPDATE tasks SET status = ? WHERE id = ?').run(patch.status, id);
           this.log(id, actor, 'status', `Subtask is now ${patch.status}.`, sessionName);
           this.log(r.parent_id, actor, 'subtask', `Subtask "${r.title}" is now ${patch.status}.`, sessionName);
+        }
+      }
+      if (patch.board !== undefined) {
+        if (r.parent_id) throw new KanbanError('invalid', `A subtask stays on its parent's board. Move task ${r.parent_id} instead.`);
+        const to = this.boardRef(patch.board);
+        if (to.id !== r.board_id) {
+          this.db.prepare('UPDATE tasks SET board_id = ? WHERE id = ? OR parent_id = ?').run(to.id, id, id);
+          this.db.prepare('UPDATE tasks SET position = ? WHERE id = ?').run(this.nextPosition(r.stage as Stage), id);
+          this.log(id, actor, 'board', `Moved from ${this.boardNameOf(r.board_id as number)} to ${to.name}.`, sessionName);
         }
       }
       if (patch.add_criteria?.length) this.insertItems(id, 'criteria', patch.add_criteria);
