@@ -328,6 +328,7 @@ function boardHtml() {
     <button class="btn outline" data-action="rename-columns">Columns</button>
     <button class="btn primary" data-action="new-task">New task</button></header>
     ${banner}${legend}
+    <nav class="jump" aria-label="Jump to column">${STAGES.map(([id, label]) => `<button type="button" data-action="jump" data-stage="${id}">${esc(label)} <b>${tasks.filter((t) => t.stage === id).length}</b></button>`).join('')}</nav>
     ${state.tasks.length ? '' : `<p class="empty">No tasks on this board yet. Create one, or ask Claude to with create_task (board: "${esc(currentBoard()?.name ?? '')}").</p>`}
     <main class="board">${cols}</main>`;
 }
@@ -470,8 +471,25 @@ function render() {
   document.querySelectorAll('textarea').forEach(fit);
   const board = document.querySelector('.board');
   if (board) board.scrollLeft = boardScroll;
+  markCurrentColumn();
   window.scrollTo(0, scroll);
 }
+
+// On a phone one column fills the screen; keep the jump strip's highlight on the column in view.
+function markCurrentColumn() {
+  const board = document.querySelector('.board');
+  if (!board) return;
+  const cols = [...board.querySelectorAll('.col')];
+  const left = board.scrollLeft + parseFloat(getComputedStyle(board).paddingLeft) + 8; // a snapped column sits at the padding edge
+  let current = cols[0];
+  for (const c of cols) if (c.offsetLeft - board.offsetLeft <= left) current = c;
+  document.querySelectorAll('.jump button').forEach((b) => {
+    const on = b.dataset.stage === current?.dataset.stage;
+    b.toggleAttribute('aria-current', on);
+    if (on) b.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  });
+}
+document.addEventListener('scroll', (e) => e.target.classList?.contains('board') && markCurrentColumn(), true);
 
 function fit(el) {
   el.style.height = 'auto';
@@ -504,6 +522,7 @@ const actions = {
     const t = await act(() => api('POST', '/api/tasks', { title, board: state.boardId }));
     if (t) location.hash = `#/task/${t.id}`;
   },
+  jump: (el) => document.querySelector(`.col[data-stage="${el.dataset.stage}"]`)?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' }),
   'manage-boards': () => boardsDialog(),
   'rename-columns': async () => {
     const names = await columnsDialog();
