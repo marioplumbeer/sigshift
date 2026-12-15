@@ -4,9 +4,14 @@ import { openDb } from './db.ts';
 import { Kanban } from './service.ts';
 import { createRouter, guard, readJson, sendError, sendJson } from './http.ts';
 import { createMcpServer } from './mcp.ts';
+import { ApprovalRequests } from './approvals.ts';
+import { ReviewDesk } from './review.ts';
 
 export function buildServer(dataDir: string, publicUrl: string) {
-  const kanban = new Kanban(openDb(`${dataDir}/kanban.db`), dataDir);
+  const db = openDb(`${dataDir}/kanban.db`);
+  const requests = new ApprovalRequests(db);
+  const kanban = new Kanban(db, dataDir, { requests });
+  const reviews = new ReviewDesk(db, requests, kanban);
   const route = createRouter(kanban);
 
   const server = createServer(async (req, res) => {
@@ -21,7 +26,7 @@ export function buildServer(dataDir: string, publicUrl: string) {
       }
       try {
         const body = await readJson(req);
-        const mcp = createMcpServer(kanban, publicUrl);
+        const mcp = createMcpServer(kanban, reviews, publicUrl);
         const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
         res.on('close', () => {
           void transport.close();
