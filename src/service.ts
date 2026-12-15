@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tx } from './db.ts';
+import { ListenerRegistry } from './listeners.ts';
 import * as m from './machine.ts';
 import type { Actor, Stage } from './machine.ts';
 
@@ -51,6 +52,8 @@ export class Kanban {
   labels: Record<Stage, string> = { ...m.LABELS };
   /** Column order in use. */
   order: Stage[] = [...m.STAGES];
+  /** Which tasks have an agent inside wait_for_approval. */
+  listeners = new ListenerRegistry(20_000, (id) => !this.rowGone(id) && this.changed(id));
 
   constructor(db: DatabaseSync, dataDir: string) {
     this.db = db;
@@ -326,6 +329,8 @@ export class Kanban {
       status: r.status as string,
       auto_run: !!r.auto_run,
       waiting_for_you: !r.parent_id && stage !== 'backlog' && r.gate === 'awaiting_approval',
+      ...this.waitClock(r),
+      listening: !r.parent_id && r.gate === 'awaiting_approval' && this.listeners.isListening(r.id as number),
       turn: r.parent_id ? ('none' as m.Turn) : m.turn(stage, r.gate),
       feedback: r.feedback as string,
       summary: r.summary as string,
@@ -337,6 +342,21 @@ export class Kanban {
       created_at: r.created_at as string,
       updated_at: r.updated_at as string,
     };
+  }
+
+  /** `waiting_since` and `waiting_ms` of the current approval request; both null when the task is not waiting for approval. */
+  private waitClock(r: Row) {
+    const since = this.waitingSince(r);
+    return { waiting_since: since, waiting_ms: since ? Math.max(0, Date.now() - Date.parse(since)) : null };
+  }
+
+  /** When the current approval request was made, or null if the task is not waiting for approval. */
+  private waitingSince(r: Row): string | null {
+    if (r.parent_id || r.gate !== 'awaiting_approval') return null;
+    const a = this.db
+      .prepare(`SELECT at FROM activity WHERE task_id = ? AND kind = 'approval_request' ORDER BY id DESC LIMIT 1`)
+      .get(r.id) as Row | undefined;
+    return (a?.at as string | undefined) ?? (r.updated_at as string);
   }
 
   private lastActivity(taskId: number) {
@@ -834,10 +854,12 @@ export class Kanban {
       return r.gate === 'awaiting_approval' && m.isGated(r.stage);
     };
     if (!isWaiting()) return Promise.resolve({ timed_out: false, task: this.view(id) });
+    this.listeners.started(id);
     return new Promise((resolve) => {
       const done = (timedOut: boolean) => {
         clearTimeout(timer);
         this.events.off('change', onChange);
+        this.listeners.ended(id);
         resolve({ timed_out: timedOut, task: this.view(id) });
       };
       const onChange = (e: { taskId: number }) => {

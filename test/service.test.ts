@@ -379,3 +379,55 @@ test('boards: a database with tasks and no boards gets a Default board holding t
   assert.deepEqual(k.boards().map((b) => [b.name, b.tasks]), [['Default', 1]]);
   assert.equal(k.list()[0]!.board, 'Default');
 });
+
+test('wait timer: waiting_since and listening follow the approval wait', async () => {
+  const k = fresh();
+  k.listeners.graceMs = 60;
+  const t = k.createTask({ title: 'Timer' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+
+  // Not waiting for approval: no timer, nobody listening.
+  assert.equal(k.view(t.id).waiting_since, null);
+  assert.equal(k.view(t.id).waiting_ms, null);
+  assert.equal(k.view(t.id).listening, false);
+
+  // Approval requested: the timer starts, but nobody is waiting on it yet.
+  const before = Date.now();
+  k.requestApproval(t.id, 'done', 'claude');
+  const asked = k.view(t.id);
+  assert.ok(asked.waiting_since && Date.parse(asked.waiting_since) >= before - 1000);
+  assert.ok(asked.waiting_ms! >= 0 && asked.waiting_ms! < 5000);
+  assert.equal(asked.listening, false);
+
+  // A held wait_for_approval makes the agent listening.
+  const pending = k.waitForApproval(t.id, 5000);
+  assert.equal(k.view(t.id).listening, true);
+
+  // The timer keeps its start across polls: a later request does not reset it.
+  await new Promise((r) => setTimeout(r, 30));
+  assert.ok(k.view(t.id).waiting_ms! >= 25);
+  const since = k.view(t.id).waiting_since;
+
+  // Approval ends the wait and the timer.
+  k.approve(t.id, 'you');
+  assert.equal((await pending).timed_out, false);
+  const after = k.view(t.id);
+  assert.equal(after.waiting_since, null);
+  assert.equal(after.listening, false);
+  assert.ok(since);
+
+  // A wait that times out still counts as listening for the grace between polls, then stops.
+  const t2 = k.createTask({ title: 'Timer 2' }, 'claude');
+  k.claim(t2.id, B, {}, 'claude');
+  k.requestApproval(t2.id, 'done', 'claude');
+  assert.equal((await k.waitForApproval(t2.id, 20)).timed_out, true);
+  assert.equal(k.view(t2.id).listening, true);
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(k.view(t2.id).listening, false);
+  assert.ok(k.view(t2.id).waiting_ms! >= 100);
+
+  // A new request after a send-back starts a fresh timer.
+  k.sendBack(t2.id, 'again');
+  k.requestApproval(t2.id, 'redone', 'claude');
+  assert.ok(k.view(t2.id).waiting_ms! < 100);
+});
