@@ -10,7 +10,7 @@ function setColumns(c) {
   c.order.forEach((id) => STAGES.push([id, c.labels[id] || id]));
 }
 const GATED = ['design', 'build', 'evals', 'review', 'postdeploy'];
-const WHO = { you: 'You', claude: 'Claude', auto: 'Auto-run', system: 'System' };
+const WHO = { you: 'You', claude: 'Claude', auto: 'Auto-run', agent: 'Reviewer agent', system: 'System' };
 
 const state = { tasks: [], boards: [], boardId: Number(localStorage.getItem('sigshift.board')) || 0, sessions: [], task: null, route: { name: 'board' }, needs: false, session: '' };
 const $app = document.getElementById('app');
@@ -82,11 +82,12 @@ async function boardsDialog() {
   const paint = (boards) => {
     const rows = boards.map((b) => {
       const why = boards.length === 1 ? 'The only board cannot be deleted' : b.tasks ? `Has ${b.tasks} task(s). Move or delete them first` : 'Delete board';
-      return `<div class="boardrow"><input type="text" data-board="${b.id}" value="${esc(b.name)}" maxlength="60" aria-label="Board name"><span class="note">${b.tasks} task${b.tasks === 1 ? '' : 's'}</span><button type="button" class="btn small" data-del="${b.id}" title="${esc(why)}"${boards.length === 1 || b.tasks ? ' disabled' : ''}>Delete</button></div>`;
+      return `<div class="boardbox"><div class="boardrow"><input type="text" data-board="${b.id}" value="${esc(b.name)}" maxlength="60" aria-label="Board name"><span class="note">${b.tasks} task${b.tasks === 1 ? '' : 's'}</span><button type="button" class="btn small" data-del="${b.id}" title="${esc(why)}"${boards.length === 1 || b.tasks ? ' disabled' : ''}>Delete</button></div>
+        <label class="hitl"><span>Human in the loop</span><select data-mode="${b.id}" aria-label="Human in the loop for ${esc(b.name)}"><option value="always"${b.review_mode === 'always' ? ' selected' : ''}>Always: you approve every gate</option><option value="when_escalated"${b.review_mode === 'when_escalated' ? ' selected' : ''}>Only when a reviewer agent escalates</option></select></label></div>`;
     }).join('');
     $dialog.innerHTML = `<form method="dialog">
       <h2>Boards</h2>
-      <p class="hint">Each board holds its own tasks, so Claude agents can work one board each. The first board takes tasks created without a board name. Columns are shared by all boards.</p>
+      <p class="hint">Each board holds its own tasks, so Claude agents can work one board each. The first board takes tasks created without a board name. Columns are shared by all boards. <b>Human in the loop</b> decides whether reviewer agents can approve or send back for you. It applies at once.</p>
       <div class="cols-list">${rows}</div>
       <div class="boardrow"><input type="text" data-new placeholder="New board name" maxlength="60" aria-label="New board name"><span></span><button type="button" class="btn outline small" data-add>Add</button></div>
       <div class="btns"><button type="button" class="btn" data-close>Cancel</button><button class="btn primary" value="ok">Save names</button></div>
@@ -102,6 +103,14 @@ async function boardsDialog() {
     };
     form.querySelector('[data-add]').addEventListener('click', add);
     form.querySelector('[data-new]').addEventListener('keydown', (e) => e.key === 'Enter' && (e.preventDefault(), add()));
+    form.querySelectorAll('[data-mode]').forEach((sel) =>
+      sel.addEventListener('change', async () => {
+        const b = boards.find((x) => x.id === Number(sel.dataset.mode));
+        const done = await act(() => api('PATCH', `/api/boards/${b.id}`, { review_mode: sel.value }));
+        if (done) toast(sel.value === 'always' ? `${b.name}: you approve every gate.` : `${b.name}: reviewer agents can approve and send back. They escalate to you.`);
+        paint(await api('GET', '/api/boards'));
+      }),
+    );
     form.querySelectorAll('[data-del]').forEach((btn) =>
       btn.addEventListener('click', async () => {
         const b = boards.find((x) => x.id === Number(btn.dataset.del));
@@ -198,6 +207,7 @@ const copyText = async (text) => {
 const ICON = {
   you: '<svg class="mark" viewBox="0 0 16 16" role="img" aria-label="You approved"><circle cx="8" cy="8" r="8" fill="#00bb99"/><path d="M4.5 8.3l2.3 2.3 4.7-4.9" fill="none" stroke="#0c0c0e" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>',
   auto: '<svg class="mark" viewBox="0 0 16 16" role="img" aria-label="Auto-approved"><circle cx="8" cy="8" r="7.25" fill="#17222f" stroke="#5999f1" stroke-width="1.5"/><path d="M8.8 3.5L5 8.6h2.7l-.5 3.9 3.8-5.1H8.3z" fill="#b2cef4"/></svg>',
+  agent: '<svg class="mark" viewBox="0 0 16 16" role="img" aria-label="Approved by a reviewer agent"><circle cx="8" cy="8" r="7.25" fill="#10261f" stroke="#33c9ad" stroke-width="1.5"/><path d="M4.6 8.4l2.1 2.1 4.2-4.4" fill="none" stroke="#9be8d8" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/><circle cx="8" cy="2.4" r="1" fill="#33c9ad"/></svg>',
   wait: '<svg class="mark" viewBox="0 0 16 16" role="img" aria-label="Waiting for you"><circle cx="8" cy="8" r="7.25" fill="#301f0f" stroke="#f5ad6e" stroke-width="1.5"/><path d="M6.2 5.2v5.6M9.8 5.2v5.6" stroke="#f5ad6e" stroke-width="1.8" stroke-linecap="round"/></svg>',
   none: '<svg class="mark" viewBox="0 0 16 16" role="img" aria-label="Not reached"><circle cx="8" cy="8" r="7.25" fill="none" stroke="#7e7d86" stroke-width="1.5"/></svg>',
 };
@@ -212,12 +222,49 @@ const TURN_ICON = {
   claude: '<svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.5 4.2 4.2 1.5-4.2 1.5L8 12.9 6.5 8.7 2.3 7.2l4.2-1.5z" fill="currentColor"/><path d="M12.6 10.6l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" fill="currentColor"/></svg>',
 };
 const TURN_TEXT = { you: 'Your turn', claude: "Claude's turn" };
+// What reviewer agents said about the request that is waiting, and whether one needs you.
+const VERDICT_TEXT = { approve: 'recommends approving', deny: 'recommends sending back' };
+function reviewHtml(t, full = false) {
+  const r = t.review;
+  if (!r) return '';
+  const max = full ? 800 : 90;
+  const parts = [];
+  if (r.escalated_reason) parts.push(`<span class="reviewchip needs"><b>Needs you:</b> ${esc(cut(r.escalated_reason, max))}</span>`);
+  const advice = r.reviews.filter((v) => v.effect === 'advisory');
+  const last = advice[advice.length - 1];
+  if (last) parts.push(`<span class="reviewchip"><b>${esc(last.reviewer)} ${VERDICT_TEXT[last.verdict] || last.verdict}:</b> ${esc(cut(last.reasons, max))}</span>`);
+  if (!parts.length && r.reviewers_decide) parts.push('<span class="reviewchip quiet">A reviewer agent may decide first</span>');
+  return `<span class="reviews">${parts.join('')}</span>`;
+}
+
 // How long a task has waited for approval, and whether Claude is still inside wait_for_approval.
 function fmtWait(ms) {
   const s = Math.max(0, Math.floor(ms / 1000));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
   return h ? `${h}h ${String(m).padStart(2, '0')}m` : m ? `${m}m ${String(r).padStart(2, '0')}s` : `${r}s`;
 }
+// Token counts: 1.2k, 3.4M.
+function fmtTokens(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k`;
+  return String(n);
+}
+const usageChip = (t) =>
+  t.usage ? `<span class="usagechip" title="Estimated tokens used: ${t.usage.total.toLocaleString()}. ${esc(t.usage.by_model.map((r) => r.model).join(', '))}">~${fmtTokens(t.usage.total)} tokens</span>` : '';
+
+function usageHtml(t) {
+  const u = t.usage;
+  if (!u) return '<section><h2>Usage</h2><p class="note">No usage recorded</p></section>';
+  const pct = (n) => (u.total ? `${Math.round((n / u.total) * 100)}%` : '');
+  const rows = u.by_model
+    .map(
+      (r) => `<tr><td><b>${esc(r.model)}</b></td><td>${fmtTokens(r.input)}</td><td>${fmtTokens(r.output)}</td><td>${fmtTokens(r.cache_read)}</td><td>${fmtTokens(r.cache_write)}</td><td>${pct(r.total)}</td></tr>`,
+    )
+    .join('');
+  return `<section><div class="head" style="display:flex;justify-content:space-between"><h2>Usage (estimate)</h2><span class="note">${u.total.toLocaleString()} tokens</span></div>
+    <div class="usagewrap"><table class="usage"><thead><tr><th>Model</th><th>In</th><th>Out</th><th>Cache read</th><th>Cache write</th><th>Share</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
 const waitChip = (t) =>
   t.waiting_ms == null
     ? ''
@@ -234,7 +281,7 @@ setInterval(tickWaitTimers, 1000);
 
 const turnPill = (t) => (t.turn === 'none' ? '' : `<span class="turn ${t.turn}">${TURN_ICON[t.turn]}${TURN_TEXT[t.turn]}</span>`);
 
-const MARK_TEXT = { you: 'You approved', auto: 'Auto-approved', wait: 'Waiting for you', none: '' };
+const MARK_TEXT = { you: 'You approved', auto: 'Auto-approved', agent: 'Agent approved', wait: 'Waiting for you', none: '' };
 
 // ---------- data ----------
 
@@ -315,6 +362,8 @@ function cardHtml(t) {
       <span class="title">${esc(t.title)}</span>
       <span class="chips">${turnPill(t)}${t.auto_run ? '<span class="chip">Auto-run</span>' : ''}</span>
       ${waitChip(t)}
+      ${usageChip(t)}
+      ${reviewHtml(t)}
       ${bar}
       ${line ? `<span class="sub">${esc(cut(line, 140))}</span>` : ''}
       <span class="sub">${esc(meta)}</span>
@@ -341,7 +390,7 @@ function boardHtml() {
     const movable = i > 0 && i < STAGES.length - 1;
     return `<section class="col" data-stage="${id}" aria-label="${label}"><h3${movable ? ` class="movable" draggable="true" data-colhead="${id}" title="Drag to reorder"` : ''}><span>${label}</span><span class="count">${list.length}</span></h3><div class="stack">${list.map(cardHtml).join('')}</div></section>`;
   }).join('');
-  const legend = `<div class="legend"><span>${ICON.you} You approved</span><span>${ICON.auto} Auto-approved</span><span>${ICON.wait} Waiting for you</span><span>${ICON.none} Not reached</span><span class="turn you">${TURN_ICON.you}Your turn</span><span class="turn claude">${TURN_ICON.claude}Claude's turn</span></div>`;
+  const legend = `<div class="legend"><span>${ICON.you} You approved</span><span>${ICON.auto} Auto-approved</span><span>${ICON.agent} Agent approved</span><span>${ICON.wait} Waiting for you</span><span>${ICON.none} Not reached</span><span class="turn you">${TURN_ICON.you}Your turn</span><span class="turn claude">${TURN_ICON.claude}Claude's turn</span></div>`;
   return `<header class="topbar"><label class="boardpick"><span class="sr">Board</span><select data-change="filter-board" aria-label="Board">${state.boards.map((b) => `<option value="${b.id}"${b.id === state.boardId ? ' selected' : ''}>${esc(b.name)}${b.id !== state.boardId && b.waiting ? ` (${b.waiting} waiting)` : ''}</option>`).join('')}</select></label>
     <button class="btn outline" data-action="manage-boards">Boards</button>
     <button class="needs-btn" data-action="toggle-needs" aria-pressed="${state.needs}">Needs you: ${needs}</button>
@@ -446,7 +495,7 @@ function taskHtml(t) {
 
   let attn = '';
   if (!isSub && t.waiting_for_you) {
-    attn = `<div class="attn"><div class="msg"><b>${esc(t.stage_label)} finished. Approve to move to ${esc(next[1])}.</b>${t.summary ? `<div>${esc(t.summary)}</div>` : ''}</div>
+    attn = `<div class="attn"><div class="msg"><b>${esc(t.stage_label)} finished. Approve to move to ${esc(next[1])}.</b>${t.summary ? `<div>${esc(t.summary)}</div>` : ''}${reviewHtml(t, true)}</div>
       <div class="btns">${t.session?.open_url ? `<a class="btn warn" href="${esc(t.session.open_url)}">Open session</a>` : ''}
       <button class="btn warn" data-action="send-back">Send back</button>
       <button class="btn primary" data-action="approve" data-id="${t.id}">Approve ${esc(t.stage_label.toLowerCase())}</button></div></div>`;
@@ -457,6 +506,7 @@ function taskHtml(t) {
   const crumb = t.parent ? `<a class="crumb" href="#/task/${t.parent.id}">← ${esc(t.parent.title)}</a>` : '';
   const side = `<aside class="side">
     ${isSub ? '' : sessionCardHtml(t)}
+    ${isSub ? '' : usageHtml(t)}
     <section><div class="head" style="display:flex;justify-content:space-between"><h2>Checklist</h2><span class="note">${t.checklist_progress.done}/${t.checklist_progress.total}</span></div>${itemsHtml(t.checklist, 'checklist')}${addRow('checklist', 'Add a step')}</section>
     ${
       isSub

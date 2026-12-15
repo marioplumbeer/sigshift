@@ -182,7 +182,12 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL, k: Kanba
   if (bm) {
     if (method === 'PATCH') {
       jsonOnly(req);
-      return sendJson(res, 200, k.renameBoard(Number(bm[1]), (await readJson(req)).name));
+      const body = await readJson(req);
+      let board;
+      if (body.name !== undefined) board = k.renameBoard(Number(bm[1]), body.name);
+      if (body.review_mode !== undefined) board = k.setBoardReviewMode(Number(bm[1]), body.review_mode);
+      if (!board) throw new KanbanError('invalid', 'Send a name or a review_mode.');
+      return sendJson(res, 200, board);
     }
     if (method === 'DELETE') return k.deleteBoard(Number(bm[1])), sendJson(res, 200, { ok: true });
   }

@@ -55,6 +55,14 @@ CREATE TABLE IF NOT EXISTS activity (
 );
 CREATE INDEX IF NOT EXISTS activity_task ON activity(task_id);
 
+CREATE TABLE IF NOT EXISTS task_sessions (
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  resume_session_id TEXT NOT NULL,
+  session_name TEXT,
+  since TEXT NOT NULL,
+  PRIMARY KEY (task_id, resume_session_id)
+);
+
 CREATE TABLE IF NOT EXISTS media (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
@@ -72,6 +80,40 @@ CREATE TABLE IF NOT EXISTS boards (
   position REAL NOT NULL DEFAULT 0,
   created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS approval_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  requester_name TEXT,
+  requester_host_id TEXT,
+  requester_resume_id TEXT,
+  escalated_reason TEXT,
+  created_at TEXT NOT NULL,
+  closed_at TEXT,
+  outcome TEXT
+);
+CREATE INDEX IF NOT EXISTS approval_requests_task ON approval_requests(task_id);
+
+CREATE TABLE IF NOT EXISTS reviewers (
+  token_hash TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  host_session_id TEXT,
+  resume_session_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id INTEGER NOT NULL REFERENCES approval_requests(id) ON DELETE CASCADE,
+  reviewer_name TEXT NOT NULL,
+  reviewer_token_hash TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  effect TEXT NOT NULL,
+  reasons TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reviews_request ON reviews(request_id);
 
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
@@ -97,6 +139,15 @@ function ensureBoards(db: DatabaseSync) {
     db.exec('ALTER TABLE tasks ADD COLUMN board_id INTEGER REFERENCES boards(id)');
   }
   db.exec('CREATE INDEX IF NOT EXISTS tasks_board ON tasks(board_id)');
+  // Tasks claimed before sessions were tracked per task: their current session counts from its first log line.
+  db.exec(`INSERT OR IGNORE INTO task_sessions (task_id, resume_session_id, session_name, since)
+           SELECT t.id, t.resume_session_id, t.session_name,
+                  COALESCE((SELECT MIN(a.at) FROM activity a WHERE a.task_id = t.id AND a.kind = 'session'), t.created_at)
+           FROM tasks t WHERE t.resume_session_id IS NOT NULL`);
+  const boardCols = db.prepare('PRAGMA table_info(boards)').all() as Array<{ name: string }>;
+  if (!boardCols.some((c) => c.name === 'review_mode')) {
+    db.exec("ALTER TABLE boards ADD COLUMN review_mode TEXT NOT NULL DEFAULT 'always'");
+  }
   if (!db.prepare('SELECT 1 FROM boards LIMIT 1').get()) {
     db.prepare('INSERT INTO boards (name, position, created_at) VALUES (?, 1, ?)').run('Default', new Date().toISOString());
   }

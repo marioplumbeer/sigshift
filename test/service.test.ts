@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -458,4 +458,253 @@ test('advance_stage follows the column order, not a fixed next stage', () => {
   }
   assert.equal(k2.view(t2.id).stage, 'deploy');
   assert.equal(k2.advanceStage(t2.id, 'claude').stage, 'postdeploy');
+});
+
+// ---------- agent review ----------
+
+const REQ = { name: 'Requester', host_session_id: 'local_aaaaaaaa-1111', resume_session_id: 'a41c7e52-0d1b-4c8e-9f27-5b60e8d3c914' };
+const REV = { name: 'Reviewer 1', host_session_id: 'local_bbbbbbbb-2222', resume_session_id: 'c93f1b08-7a46-4e2d-b1f5-28d7a09e6c43' };
+
+function waitingTask(k: Kanban, board?: string) {
+  const t = k.createTask({ title: 'Reviewed work', ...(board ? { board } : {}) }, 'claude');
+  k.claim(t.id, REQ, {}, 'claude');
+  k.requestApproval(t.id, 'done, tests pass', 'claude');
+  return t.id;
+}
+
+test('review: the board setting defaults to always and can be changed without a restart', () => {
+  const k = fresh();
+  const board = k.boards()[0]!;
+  assert.equal(board.review_mode, 'always');
+  assert.equal(k.setBoardReviewMode(board.id, 'when_escalated').review_mode, 'when_escalated');
+  throwsCode(() => k.setBoardReviewMode(board.id, 'sometimes'), 'invalid');
+  assert.equal(k.boards()[0]!.review_mode, 'when_escalated');
+});
+
+test('review: a reviewer must give a real session id and a known token', () => {
+  const k = fresh();
+  throwsCode(() => k.registerReviewer({ name: 'R' }), 'invalid');
+  throwsCode(() => k.registerReviewer({ name: '', host_session_id: REV.host_session_id }), 'invalid');
+  throwsCode(() => k.registerReviewer({ name: 'R', host_session_id: 'nope' }), 'invalid');
+  throwsCode(() => k.listPendingReviews('not-a-token'), 'forbidden');
+  const { reviewer_token } = k.registerReviewer(REV);
+  assert.match(reviewer_token, /^[0-9a-f]{48}$/);
+  assert.deepEqual(k.listPendingReviews(reviewer_token), []);
+});
+
+test('review: the agent that asked can never review, by resume id, host id or name', () => {
+  const k = fresh();
+  const id = waitingTask(k);
+  const cases = [
+    { name: 'Someone else', resume_session_id: REQ.resume_session_id },
+    { name: 'Someone else', host_session_id: REQ.host_session_id },
+    { name: 'requester', resume_session_id: REV.resume_session_id },
+  ];
+  for (const c of cases) {
+    const { reviewer_token } = k.registerReviewer(c);
+    assert.deepEqual(k.listPendingReviews(reviewer_token), []);
+    throwsCode(() => k.getReviewContext(reviewer_token, id), 'forbidden');
+    const request_id = k.view(id).review!.request_id!;
+    throwsCode(() => k.submitReview(reviewer_token, { task_id: id, request_id, verdict: 'approve', reasons: 'ok' }), 'forbidden');
+  }
+  assert.equal(k.view(id).gate, 'awaiting_approval');
+});
+
+test('review: on an always board a verdict is only shown, and Mario still decides', () => {
+  const k = fresh();
+  const id = waitingTask(k);
+  const { reviewer_token } = k.registerReviewer(REV);
+  const [pending] = k.listPendingReviews(reviewer_token);
+  assert.equal(pending!.task_id, id);
+  assert.equal(pending!.reviewers_decide, false);
+  const ctx = k.getReviewContext(reviewer_token, id);
+  assert.equal(ctx.your_verdict_decides, false);
+  assert.match(ctx.how_to_review, /Judge the work, not the summary/);
+
+  const res = k.submitReview(reviewer_token, { task_id: id, request_id: pending!.request_id, verdict: 'approve', reasons: 'ran the tests' });
+  assert.equal(res.effect, 'advisory');
+  const t = k.view(id);
+  assert.equal(t.stage, 'design');
+  assert.equal(t.gate, 'awaiting_approval');
+  assert.deepEqual(t.review!.reviews.map((r) => [r.reviewer, r.verdict, r.effect]), [['Reviewer 1', 'approve', 'advisory']]);
+  throwsCode(() => k.submitReview(reviewer_token, { task_id: id, request_id: pending!.request_id, verdict: 'deny', reasons: 'again' }), 'conflict');
+
+  k.approve(id, 'you');
+  assert.equal(k.view(id).stage, 'build');
+  assert.equal(k.view(id).review, null);
+});
+
+test('review: when reviewers decide, approve moves the task and is marked as an agent decision', () => {
+  const k = fresh();
+  k.setBoardReviewMode(k.boards()[0]!.id, 'when_escalated');
+  const id = waitingTask(k);
+  const { reviewer_token } = k.registerReviewer(REV);
+  const request_id = k.listPendingReviews(reviewer_token)[0]!.request_id;
+  const res = k.submitReview(reviewer_token, { task_id: id, request_id, verdict: 'approve', reasons: 'criteria met, verified' });
+  assert.equal(res.effect, 'applied');
+  const t = k.view(id);
+  assert.equal(t.stage, 'build');
+  assert.equal(t.marks.design, 'agent');
+  assert.equal(t.activity[0]!.actor, 'agent');
+  assert.match(t.activity[0]!.text, /Reviewer "Reviewer 1" approved Design/);
+  assert.equal(t.waiting_since, null);
+});
+
+test('review: deny sends the stage back with the reasons, and a fresh request gets a fresh id', () => {
+  const k = fresh();
+  k.setBoardReviewMode(k.boards()[0]!.id, 'when_escalated');
+  const id = waitingTask(k);
+  const { reviewer_token } = k.registerReviewer(REV);
+  const first = k.listPendingReviews(reviewer_token)[0]!.request_id;
+  const res = k.submitReview(reviewer_token, { task_id: id, request_id: first, verdict: 'deny', reasons: 'criterion 2 has no test' });
+  assert.equal(res.effect, 'applied');
+  let t = k.view(id);
+  assert.equal(t.gate, 'changes_requested');
+  assert.equal(t.feedback, 'criterion 2 has no test');
+
+  k.requestApproval(id, 'fixed', 'claude');
+  const second = k.view(id).review!.request_id!;
+  assert.notEqual(second, first);
+  // A verdict written for the old request is refused.
+  const other = k.registerReviewer({ name: 'Reviewer 2', host_session_id: 'local_cccccccc-3333' });
+  throwsCode(() => k.submitReview(other.reviewer_token, { task_id: id, request_id: first, verdict: 'approve', reasons: 'late' }), 'conflict');
+  t = k.view(id);
+  assert.equal(t.gate, 'awaiting_approval');
+});
+
+test('review: escalate leaves the task waiting, shows the reason and tells the requester', () => {
+  const k = fresh();
+  k.setBoardReviewMode(k.boards()[0]!.id, 'when_escalated');
+  const id = waitingTask(k);
+  const { reviewer_token } = k.registerReviewer(REV);
+  const request_id = k.listPendingReviews(reviewer_token)[0]!.request_id;
+  const res = k.submitReview(reviewer_token, { task_id: id, request_id, verdict: 'escalate', reasons: 'touches access control' });
+  assert.equal(res.effect, 'escalated');
+  const t = k.view(id);
+  assert.equal(t.gate, 'awaiting_approval');
+  assert.equal(t.review!.escalated_reason, 'touches access control');
+  assert.match(t.next_action, /escalated this to him: touches access control/);
+  assert.equal(k.listPendingReviews(reviewer_token)[0]!.escalated, true);
+  k.approve(id, 'you');
+  assert.equal(k.view(id).stage, 'build');
+});
+
+test('review: the fourth deny of one stage goes to Mario instead of sending it back again', () => {
+  const k = fresh();
+  k.setBoardReviewMode(k.boards()[0]!.id, 'when_escalated');
+  const id = waitingTask(k);
+  for (let i = 1; i <= 3; i++) {
+    const rev = k.registerReviewer({ name: `Reviewer ${i}`, host_session_id: `local_dddddddd-${i}` });
+    const request_id = k.view(id).review!.request_id!;
+    assert.equal(k.submitReview(rev.reviewer_token, { task_id: id, request_id, verdict: 'deny', reasons: `problem ${i}` }).effect, 'applied');
+    k.requestApproval(id, 'redone', 'claude');
+  }
+  const rev = k.registerReviewer({ name: 'Reviewer 4', host_session_id: 'local_dddddddd-4' });
+  const ctx = k.getReviewContext(rev.reviewer_token, id);
+  assert.equal(ctx.agent_denials_so_far, 3);
+  assert.equal(ctx.denials_before_escalation, 0);
+  const res = k.submitReview(rev.reviewer_token, { task_id: id, request_id: ctx.request.request_id, verdict: 'deny', reasons: 'still wrong' });
+  assert.equal(res.effect, 'escalated');
+  assert.equal(res.verdict, 'escalate');
+  const t = k.view(id);
+  assert.equal(t.gate, 'awaiting_approval');
+  assert.match(t.review!.escalated_reason!, /sent Design back 3 times/);
+});
+
+test('review: the setting is read on every verdict, so a change applies at once', () => {
+  const k = fresh();
+  const board = k.boards()[0]!;
+  const id = waitingTask(k);
+  const { reviewer_token } = k.registerReviewer(REV);
+  const request_id = k.listPendingReviews(reviewer_token)[0]!.request_id;
+  k.setBoardReviewMode(board.id, 'when_escalated');
+  assert.equal(k.submitReview(reviewer_token, { task_id: id, request_id, verdict: 'approve', reasons: 'ok' }).effect, 'applied');
+  assert.equal(k.view(id).stage, 'build');
+});
+
+test('review: reasons and a valid verdict are required, and a task that is not waiting has nothing to review', () => {
+  const k = fresh();
+  const id = waitingTask(k);
+  const { reviewer_token } = k.registerReviewer(REV);
+  const request_id = k.listPendingReviews(reviewer_token)[0]!.request_id;
+  throwsCode(() => k.submitReview(reviewer_token, { task_id: id, request_id, verdict: 'approve', reasons: '  ' }), 'invalid');
+  throwsCode(() => k.submitReview(reviewer_token, { task_id: id, request_id, verdict: 'maybe', reasons: 'x' }), 'invalid');
+  k.approve(id, 'you');
+  throwsCode(() => k.getReviewContext(reviewer_token, id), 'conflict');
+  throwsCode(() => k.submitReview(reviewer_token, { task_id: id, request_id, verdict: 'approve', reasons: 'x' }), 'conflict');
+});
+
+test('review: a task that was already waiting before requests were recorded can still be reviewed', () => {
+  const k = fresh();
+  const id = waitingTask(k);
+  k.db.prepare('DELETE FROM approval_requests').run();
+  const { reviewer_token } = k.registerReviewer(REV);
+  const [p] = k.listPendingReviews(reviewer_token);
+  assert.equal(p!.task_id, id);
+});
+
+// ---------- token usage ----------
+
+
+function transcript(root: string, id: string, lines: Array<{ at: string; model: string; msg: string; out: number }>) {
+  mkdirSync(join(root, '-proj'), { recursive: true });
+  const text = lines
+    .map((l) => JSON.stringify({ type: 'assistant', timestamp: l.at, uuid: `u-${l.msg}-${l.at}`, message: { id: l.msg, model: l.model, usage: { input_tokens: 2, output_tokens: l.out, cache_read_input_tokens: 100, cache_creation_input_tokens: 10 } } }))
+    .join('\n');
+  writeFileSync(join(root, '-proj', `${id}.jsonl`), text + '\n');
+}
+
+function withTranscripts() {
+  const dir = mkdtempSync(join(tmpdir(), 'kanban-'));
+  const root = join(dir, 'transcripts');
+  mkdirSync(root);
+  return { k: new Kanban(openDb(join(dir, 'k.db')), dir, { transcriptsDir: root }), root };
+}
+
+test('usage: none recorded gives null, not zero', () => {
+  const k = fresh();
+  const t = k.createTask({ title: 'No usage' }, 'claude');
+  assert.equal(k.view(t.id).usage, null);
+});
+
+test('usage: read from the transcript by model, each model call counted once', () => {
+  const { k, root } = withTranscripts();
+  const t = k.createTask({ title: 'Costs' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  const now = Date.now();
+  const at = (ms: number) => new Date(now + ms).toISOString();
+  transcript(root, A.resume_session_id, [
+    { at: at(10), model: 'claude-sonnet-5-5', msg: 'm1', out: 50 },
+    { at: at(10), model: 'claude-sonnet-5-5', msg: 'm1', out: 50 }, // same call, second content block
+    { at: at(20), model: 'claude-opus-5-5', msg: 'm2', out: 70 },
+  ]);
+  k.logProgress(t.id, 'did it', 'claude', A.name);
+  const u = k.view(t.id).usage!;
+  assert.deepEqual(u.by_model.map((r) => [r.model, r.output]), [['claude-opus-5-5', 70], ['claude-sonnet-5-5', 50]]);
+  assert.equal(u.output, 120);
+  assert.equal(u.total, 120 + 4 + 200 + 20);
+});
+
+test('usage: the whole transcript of every linked session counts, and a shared session counts on each task', () => {
+  const { k, root } = withTranscripts();
+  const t1 = k.createTask({ title: 'First' }, 'claude');
+  const t2 = k.createTask({ title: 'Second' }, 'claude');
+  k.claim(t1.id, A, {}, 'claude');
+  k.claim(t2.id, A, {}, 'claude');
+  const t3 = k.createTask({ title: 'Other session' }, 'claude');
+  k.claim(t3.id, B, {}, 'claude');
+  transcript(root, A.resume_session_id, [
+    { at: new Date(Date.now() - 3600_000).toISOString(), model: 'claude-sonnet-5-5', msg: 'before', out: 5 },
+    { at: new Date().toISOString(), model: 'claude-sonnet-5-5', msg: 'a', out: 11 },
+  ]);
+  assert.equal(k.view(t1.id).usage?.output, 16);
+  assert.equal(k.view(t2.id).usage?.output, 16);
+  assert.equal(k.view(t3.id).usage, null);
+});
+
+test('usage: a session without a readable transcript adds nothing', () => {
+  const k = fresh();
+  const t = k.createTask({ title: 'No transcript' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  assert.equal(k.view(t.id).usage, null);
 });

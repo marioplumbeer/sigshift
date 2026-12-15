@@ -6,7 +6,7 @@ import { createRouter, guard, readJson, sendError, sendJson } from './http.ts';
 import { createMcpServer } from './mcp.ts';
 
 export function buildServer(dataDir: string, publicUrl: string) {
-  const kanban = new Kanban(openDb(`${dataDir}/kanban.db`), dataDir);
+  const kanban = new Kanban(openDb(`${dataDir}/kanban.db`), dataDir, { transcriptsDir: process.env.CLAUDE_TRANSCRIPTS_DIR || null });
   const route = createRouter(kanban);
 
   const server = createServer(async (req, res) => {

@@ -47,9 +47,38 @@ Each task lives on one board, so work can be kept apart (for example a Bugfix bo
 - A board can only be deleted when it has no tasks, and the last board cannot be deleted.
 - REST: `GET`/`POST /api/boards`, `PATCH`/`DELETE /api/boards/:id`, `GET /api/tasks?board=<id or name>`.
 
+## Token usage
+
+Each task shows the estimated tokens spent on it, with a row per model (the exact model id, such as `claude-sonnet-5-5`): input, output, cache read, cache write and share. The card shows the total. A task with no usage shows "No usage recorded".
+
+The numbers are an estimate. The board reads the whole Claude Code transcript of every session linked to the task and adds it up. A session that worked on several tasks counts in full on each of them, so do not add the tasks of one session together.
+
+Set `CLAUDE_PROJECTS_DIR` in `.env` to your transcripts folder (for example `/Users/you/.claude/projects`); `compose.yaml` mounts it read-only. Only the model name and the token counters are read. A model call written to the transcript in several pieces is counted once. Without the folder, no usage is shown.
+
+## Agent review
+
+Another agent can check a request and approve it, send it back, or escalate it to you. You decide per board whether that counts.
+
+Set it in **Boards**, under **Human in the loop** for each board. It applies at once, with no restart.
+
+| Setting | What a reviewer's verdict does |
+|---|---|
+| **Always** (default) | Nothing moves. The verdict shows on the card as a recommendation, and you approve every gate. |
+| **Only when a reviewer agent escalates** | Approve moves the task on, deny sends the stage back with the reasons, escalate leaves it waiting with "Needs you" and the reason on the card. |
+
+Rules:
+- The agent that asked for an approval can never review it. The board compares session ids and names.
+- A verdict belongs to one request. A verdict for an older request is refused.
+- After 3 agent denials of one stage, a further deny goes to you instead.
+- Your own Approve and Send back always work, and the log shows who decided ("Reviewer agent" or "You").
+
+Start a reviewer with the MCP prompt `reviewer` (in Claude Code: `/mcp__sigshift__reviewer`). It registers, lists the pending requests, and checks each one. It uses `register_reviewer`, `list_pending_reviews`, `get_review_context` and `submit_review`; every call after `register_reviewer` carries the token it returned.
+
+The session ids are given by the agents themselves, so this guards against mistakes, not against an agent that invents ids. The web API (what the board page calls) has no login and can still approve.
+
 ## MCP tools
 
-`list_boards`, `list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`.
+`list_boards`, `list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`. Reviewer tools: `register_reviewer`, `list_pending_reviews`, `get_review_context`, `submit_review`.
 
 The server sends Claude a short set of instructions when a session connects: pick a board, create or find a task, claim it, never start work without a task, and ask for approval at the end of each gated stage. Rules that belong to one person or one agent (for example "this agent works the Bugs board") go in that repository's `CLAUDE.md`, not here.
 

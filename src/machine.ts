@@ -23,7 +23,7 @@ export const GATED: readonly Stage[] = ['design', 'build', 'evals', 'review', 'p
 export const GATES = ['working', 'awaiting_approval', 'changes_requested'] as const;
 export type Gate = (typeof GATES)[number];
 
-export type Actor = 'you' | 'claude' | 'auto' | 'system';
+export type Actor = 'you' | 'claude' | 'auto' | 'agent' | 'system';
 
 /** Default column names. The board can override them; see Kanban.labels. */
 export const LABELS: Record<Stage, string> = {
