@@ -326,6 +326,8 @@ export class Kanban {
       status: r.status as string,
       auto_run: !!r.auto_run,
       waiting_for_you: !r.parent_id && stage !== 'backlog' && r.gate === 'awaiting_approval',
+      ...this.waitClock(r),
+      listening: !r.parent_id && r.gate === 'awaiting_approval' && this.isListening(r.id as number),
       turn: r.parent_id ? ('none' as m.Turn) : m.turn(stage, r.gate),
       feedback: r.feedback as string,
       summary: r.summary as string,
@@ -337,6 +339,21 @@ export class Kanban {
       created_at: r.created_at as string,
       updated_at: r.updated_at as string,
     };
+  }
+
+  /** `waiting_since` and `waiting_ms` of the current approval request; both null when the task is not waiting for approval. */
+  private waitClock(r: Row) {
+    const since = this.waitingSince(r);
+    return { waiting_since: since, waiting_ms: since ? Math.max(0, Date.now() - Date.parse(since)) : null };
+  }
+
+  /** When the current approval request was made, or null if the task is not waiting for approval. */
+  private waitingSince(r: Row): string | null {
+    if (r.parent_id || r.gate !== 'awaiting_approval') return null;
+    const a = this.db
+      .prepare(`SELECT at FROM activity WHERE task_id = ? AND kind = 'approval_request' ORDER BY id DESC LIMIT 1`)
+      .get(r.id) as Row | undefined;
+    return (a?.at as string | undefined) ?? (r.updated_at as string);
   }
 
   private lastActivity(taskId: number) {
@@ -714,10 +731,11 @@ export class Kanban {
       if (r.stage !== 'deploy') {
         throw new KanbanError('invalid', `advance_stage only applies in Deploy. ${this.base(r).next_action}`);
       }
+      const next = m.nextStage('deploy', this.order)!;
       this.db
-        .prepare(`UPDATE tasks SET stage = 'postdeploy', gate = 'working', position = ? WHERE id = ?`)
-        .run(this.nextPosition('postdeploy'), id);
-      this.log(id, actor, 'stage', 'Deployed. Moved to Post-deploy.', sessionName);
+        .prepare(`UPDATE tasks SET stage = ?, gate = 'working', position = ? WHERE id = ?`)
+        .run(next, this.nextPosition(next), id);
+      this.log(id, actor, 'stage', `Deployed. Moved to ${this.labels[next]}.`, sessionName);
       this.touch(id);
     });
     this.changed(id);
@@ -824,6 +842,31 @@ export class Kanban {
 
   // ---------- waiting ----------
 
+  /** How long after a wait ends an agent still counts as listening: the gap between two polls. */
+  listenGraceMs = 20_000;
+  private listeners = new Map<number, { active: number; endedAt: number }>();
+
+  private isListening(id: number): boolean {
+    const l = this.listeners.get(id);
+    return !!l && (l.active > 0 || Date.now() - l.endedAt < this.listenGraceMs);
+  }
+
+  private waitStarted(id: number) {
+    const l = this.listeners.get(id) ?? { active: 0, endedAt: 0 };
+    l.active++;
+    this.listeners.set(id, l);
+    this.changed(id);
+  }
+
+  private waitEnded(id: number) {
+    const l = this.listeners.get(id);
+    if (!l) return;
+    l.active = Math.max(0, l.active - 1);
+    l.endedAt = Date.now();
+    // Tell the board once the grace has passed, in case no new wait started.
+    setTimeout(() => !this.isListening(id) && !this.rowGone(id) && this.changed(id), this.listenGraceMs + 100).unref();
+  }
+
   /**
    * Resolve when the task stops waiting for approval, or after `timeoutMs`.
    * Resolves at once if it is not waiting. `timed_out` tells the caller to call again.
@@ -834,10 +877,12 @@ export class Kanban {
       return r.gate === 'awaiting_approval' && m.isGated(r.stage);
     };
     if (!isWaiting()) return Promise.resolve({ timed_out: false, task: this.view(id) });
+    this.waitStarted(id);
     return new Promise((resolve) => {
       const done = (timedOut: boolean) => {
         clearTimeout(timer);
         this.events.off('change', onChange);
+        this.waitEnded(id);
         resolve({ timed_out: timedOut, task: this.view(id) });
       };
       const onChange = (e: { taskId: number }) => {

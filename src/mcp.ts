@@ -235,7 +235,7 @@ export function createMcpServer(k: Kanban, publicUrl: string): McpServer {
   server.registerTool(
     'advance_stage',
     {
-      description: 'Move a task from Deploy to Post-deploy once it is deployed. Deploy has no approval gate. Not valid in other stages.',
+      description: 'Move a task from Deploy to the next column once it is deployed. Deploy has no approval gate. Not valid in other stages.',
       inputSchema: { task_id: taskId },
     },
     safe((a: any) => k.advanceStage(a.task_id, 'claude', sessionOf(a.task_id))),
