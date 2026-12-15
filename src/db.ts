@@ -73,6 +73,14 @@ CREATE TABLE IF NOT EXISTS boards (
   created_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS task_sessions (
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  resume_session_id TEXT NOT NULL,
+  session_name TEXT,
+  since TEXT NOT NULL,
+  PRIMARY KEY (task_id, resume_session_id)
+);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -102,6 +110,11 @@ function ensureBoards(db: DatabaseSync) {
   }
   const first = db.prepare('SELECT id FROM boards ORDER BY position, id LIMIT 1').get() as { id: number };
   db.prepare('UPDATE tasks SET board_id = ? WHERE board_id IS NULL').run(first.id);
+  // Tasks claimed before sessions were listed per task: their current session counts from its first log line.
+  db.exec(`INSERT OR IGNORE INTO task_sessions (task_id, resume_session_id, session_name, since)
+           SELECT t.id, t.resume_session_id, t.session_name,
+                  COALESCE((SELECT MIN(a.at) FROM activity a WHERE a.task_id = t.id AND a.kind = 'session'), t.created_at)
+           FROM tasks t WHERE t.resume_session_id IS NOT NULL`);
 }
 
 /** Run `fn` in a transaction; roll back if it throws. */

@@ -53,6 +53,14 @@ Each task lives on one board, so work can be kept apart (for example a Bugfix bo
 
 `claim_task` links the session. Pass `host_session_id` (`$CLAUDE_CODE_HOST_SESSION_ID`, looks like `local_...`) so the board can open the session, and `resume_session_id` (`$CLAUDE_CODE_SESSION_ID`) for `claude --resume`. A task owned by another session is refused unless `swap: true`.
 
+## Token usage
+
+Every task read (`get_task`, the web API) includes `usage`: the estimated tokens spent on the task, with a row per model (the exact model id, such as `claude-sonnet-5-5`): input, output, cache read, cache write and total. It is `null` when nothing is recorded.
+
+The numbers are an estimate. The board reads the whole Claude Code transcript of every session linked to the task and adds it up. A session that worked on several tasks counts in full on each of them, so do not add the tasks of one session together.
+
+Set `CLAUDE_PROJECTS_DIR` in `.env` to your transcripts folder (for example `/Users/you/.claude/projects`); `compose.yaml` mounts it read-only. Only the model name and the token counters are read. A model call written to the transcript in several pieces is counted once. Without the folder, no usage is shown.
+
 ## Develop
 
 ```bash

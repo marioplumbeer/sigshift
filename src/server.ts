@@ -4,9 +4,14 @@ import { openDb } from './db.ts';
 import { Kanban } from './service.ts';
 import { createRouter, guard, readJson, sendError, sendJson } from './http.ts';
 import { createMcpServer } from './mcp.ts';
+import { UsageReader } from './usage.ts';
+import { UsageReport } from './usage-report.ts';
 
 export function buildServer(dataDir: string, publicUrl: string) {
-  const kanban = new Kanban(openDb(`${dataDir}/kanban.db`), dataDir);
+  const db = openDb(`${dataDir}/kanban.db`);
+  const transcripts = process.env.CLAUDE_TRANSCRIPTS_DIR;
+  const usage = transcripts ? new UsageReport(db, new UsageReader(transcripts)) : null;
+  const kanban = new Kanban(db, dataDir, { usage });
   const route = createRouter(kanban);
 
   const server = createServer(async (req, res) => {
