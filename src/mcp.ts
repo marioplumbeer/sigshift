@@ -51,7 +51,8 @@ Do not start work that has no task. Create the task first.
 
 While working:
 - Keep the task current: update_task for the plan and checklist, log_progress for short factual updates, attach_media for screenshots and other evidence.
-- A task moves through stages in Mario's column order. Design, Build, Evals, Review and Post-deploy each end with Mario's approval. You cannot approve: finish the stage, call request_approval with what you did and the evidence, then wait_for_approval (call it again if timed_out is true).
+- A task moves through stages in Mario's column order. Design, Build, Evals, Review and Post-deploy each end with Mario's approval. You cannot approve: finish the stage, call request_approval with what you did and the evidence, then wait_for_approval.
+- Keep waiting. When wait_for_approval returns timed_out: true, call it again straight away, as many times as it takes. Do not end your turn, do not ask Mario whether to keep waiting, and do not stop to summarise: a stopped session never learns that he approved. Only stop when the task comes back approved, sent back, or Mario tells you to stop.
 - After every task read, follow next_action. If the stage is sent back, read the notes in the activity log and redo the stage.
 - Deploy has no approval: once deployed, call advance_stage.`;
 
@@ -208,7 +209,7 @@ export function createMcpServer(k: Kanban, publicUrl: string): McpServer {
   server.registerTool(
     'wait_for_approval',
     {
-      description: `Wait until Mario approves or sends the stage back. Returns the updated task; follow its next_action. If timed_out is true nothing happened yet: call it again. Waits up to ${DEFAULT_WAIT_SECONDS} seconds by default (max ${MAX_WAIT_SECONDS}). If you stop instead, Mario can reopen this session and you read get_task.`,
+      description: `Wait until Mario approves or sends the stage back. Returns the updated task; follow its next_action. If timed_out is true nothing happened yet: call it again immediately and keep calling it until the task is approved or sent back; do not end your turn while waiting. Waits up to ${DEFAULT_WAIT_SECONDS} seconds by default (max ${MAX_WAIT_SECONDS}). A session that stops waiting is not told about the approval; it only continues if Mario reopens it.`,
       inputSchema: { task_id: taskId, timeout_seconds: z.number().int().min(1).max(MAX_WAIT_SECONDS).optional() },
     },
     safe(async (a: any, extra: any) => {
