@@ -54,6 +54,13 @@ test('guard: foreign Host and foreign Origin are refused', async () => {
 
 test('MCP: tools are listed and the full gate loop works end to end', async () => {
   const client = await mcpClient();
+  const instructions = client.getInstructions() ?? '';
+  for (const tool of ['list_boards', 'list_tasks', 'create_task', 'claim_task', 'request_approval', 'wait_for_approval', 'advance_stage']) {
+    assert.ok(instructions.includes(tool), `instructions mention ${tool}`);
+  }
+  assert.match(instructions, /no task\. Create the task first/);
+  assert.match(instructions, /call it again straight away/);
+  assert.match(instructions, /do not end your turn/i);
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(names, ['advance_stage', 'attach_media', 'claim_task', 'create_task', 'get_task', 'list_boards', 'list_tasks', 'log_progress', 'request_approval', 'update_task', 'wait_for_approval']);
   assert.ok(!names.some((n) => /approve$/.test(n) || n === 'send_back'), 'Claude must have no approve tool');
