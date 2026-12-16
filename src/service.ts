@@ -3,9 +3,11 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tx } from './db.ts';
+import type { UsageReport } from './usage-report.ts';
 import { ApprovalRequests } from './approvals.ts';
 import { REVIEW_MODES, REVIEW_MODE_NAMES, isReviewMode } from './review-mode.ts';
 import type { ReviewModeName } from './review-mode.ts';
+import { ListenerRegistry } from './listeners.ts';
 import * as m from './machine.ts';
 import type { Actor, Stage } from './machine.ts';
 
@@ -54,12 +56,17 @@ export class Kanban {
   labels: Record<Stage, string> = { ...m.LABELS };
   /** Column order in use. */
   order: Stage[] = [...m.STAGES];
+  /** Which tasks have an agent inside wait_for_approval. */
+  listeners = new ListenerRegistry(20_000, (id) => !this.rowGone(id) && this.changed(id));
 
   requests: ApprovalRequests;
+  /** Estimated tokens per task; none when the transcripts folder is not mounted. */
+  usage: UsageReport | null;
 
-  constructor(db: DatabaseSync, dataDir: string, opts: { requests?: ApprovalRequests } = {}) {
+  constructor(db: DatabaseSync, dataDir: string, opts: { requests?: ApprovalRequests; usage?: UsageReport | null } = {}) {
     this.db = db;
     this.requests = opts.requests ?? new ApprovalRequests(db);
+    this.usage = opts.usage ?? null;
     this.labels = this.loadLabels();
     this.order = this.loadOrder();
     this.dir = join(dataDir, 'media');
@@ -372,10 +379,13 @@ export class Kanban {
       status: r.status as string,
       auto_run: !!r.auto_run,
       waiting_for_you: !r.parent_id && stage !== 'backlog' && r.gate === 'awaiting_approval',
+      ...this.waitClock(r),
+      listening: !r.parent_id && r.gate === 'awaiting_approval' && this.listeners.isListening(r.id as number),
       turn: r.parent_id ? ('none' as m.Turn) : m.turn(stage, r.gate),
       feedback: r.feedback as string,
       summary: r.summary as string,
       session: this.sessionOf(r),
+      usage: r.parent_id ? null : (this.usage?.of(r.id) ?? null),
       review: this.requests.infoFor(r),
       marks: this.marks(r.id),
       next_action: r.parent_id ? 'Subtask. Update its status with update_task (todo, doing, done).' : this.nextActionFor(r, stage),
@@ -392,6 +402,21 @@ export class Kanban {
       return `Waiting for Mario. A reviewer escalated this to him: ${escalated} Call wait_for_approval, or stop and read this task again when resumed.`;
     }
     return REVIEW_MODES[this.requests.modeNameOf(r.board_id)].decides ? `${base} A reviewer agent may decide first.` : base;
+  }
+
+  /** `waiting_since` and `waiting_ms` of the current approval request; both null when the task is not waiting for approval. */
+  private waitClock(r: Row) {
+    const since = this.waitingSince(r);
+    return { waiting_since: since, waiting_ms: since ? Math.max(0, Date.now() - Date.parse(since)) : null };
+  }
+
+  /** When the current approval request was made, or null if the task is not waiting for approval. */
+  private waitingSince(r: Row): string | null {
+    if (r.parent_id || r.gate !== 'awaiting_approval') return null;
+    const a = this.db
+      .prepare(`SELECT at FROM activity WHERE task_id = ? AND kind = 'approval_request' ORDER BY id DESC LIMIT 1`)
+      .get(r.id) as Row | undefined;
+    return (a?.at as string | undefined) ?? (r.updated_at as string);
   }
 
   private lastActivity(taskId: number) {
@@ -693,6 +718,11 @@ export class Kanban {
     this.db
       .prepare('UPDATE tasks SET session_name = ?, host_session_id = ?, resume_session_id = ? WHERE id = ?')
       .run(s.name!, s.host_session_id ?? null, s.resume_session_id ?? null, r.id);
+    if (s.resume_session_id) {
+      this.db
+        .prepare('INSERT OR IGNORE INTO task_sessions (task_id, resume_session_id, session_name, since) VALUES (?,?,?,?)')
+        .run(r.id, s.resume_session_id, s.name!, this.now());
+    }
     if (!owned) this.log(r.id, actor, 'session', `Linked to session "${s.name}".`, s.name);
     else if (!same) this.log(r.id, actor, 'session', `Session changed from "${this.sessionLabel(r)}" to "${s.name}".`, s.name);
   }
@@ -778,10 +808,11 @@ export class Kanban {
       if (r.stage !== 'deploy') {
         throw new KanbanError('invalid', `advance_stage only applies in Deploy. ${this.base(r).next_action}`);
       }
+      const next = m.nextStage('deploy', this.order)!;
       this.db
-        .prepare(`UPDATE tasks SET stage = 'postdeploy', gate = 'working', position = ? WHERE id = ?`)
-        .run(this.nextPosition('postdeploy'), id);
-      this.log(id, actor, 'stage', 'Deployed. Moved to Post-deploy.', sessionName);
+        .prepare(`UPDATE tasks SET stage = ?, gate = 'working', position = ? WHERE id = ?`)
+        .run(next, this.nextPosition(next), id);
+      this.log(id, actor, 'stage', `Deployed. Moved to ${this.labels[next]}.`, sessionName);
       this.touch(id);
     });
     this.changed(id);
@@ -898,10 +929,12 @@ export class Kanban {
       return r.gate === 'awaiting_approval' && m.isGated(r.stage);
     };
     if (!isWaiting()) return Promise.resolve({ timed_out: false, task: this.view(id) });
+    this.listeners.started(id);
     return new Promise((resolve) => {
       const done = (timedOut: boolean) => {
         clearTimeout(timer);
         this.events.off('change', onChange);
+        this.listeners.ended(id);
         resolve({ timed_out: timedOut, task: this.view(id) });
       };
       const onChange = (e: { taskId: number }) => {

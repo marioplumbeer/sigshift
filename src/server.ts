@@ -4,13 +4,17 @@ import { openDb } from './db.ts';
 import { Kanban } from './service.ts';
 import { createRouter, guard, readJson, sendError, sendJson } from './http.ts';
 import { createMcpServer } from './mcp.ts';
+import { UsageReader } from './usage.ts';
+import { UsageReport } from './usage-report.ts';
 import { ApprovalRequests } from './approvals.ts';
 import { ReviewDesk } from './review.ts';
 
 export function buildServer(dataDir: string, publicUrl: string) {
   const db = openDb(`${dataDir}/kanban.db`);
   const requests = new ApprovalRequests(db);
-  const kanban = new Kanban(db, dataDir, { requests });
+  const transcripts = process.env.CLAUDE_TRANSCRIPTS_DIR;
+  const usage = transcripts ? new UsageReport(db, new UsageReader(transcripts)) : null;
+  const kanban = new Kanban(db, dataDir, { requests, usage });
   const reviews = new ReviewDesk(db, requests, kanban);
   const route = createRouter(kanban);
 

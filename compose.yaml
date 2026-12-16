@@ -10,5 +10,7 @@ services:
       - "127.0.0.1:7410:7410"
     environment:
       ALLOWED_HOSTS: ${ALLOWED_HOSTS:-}
+      CLAUDE_TRANSCRIPTS_DIR: /claude-projects
     volumes:
       - ./data:/data
+      - ${CLAUDE_PROJECTS_DIR:-./data/no-transcripts}:/claude-projects:ro
