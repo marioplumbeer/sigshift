@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { summaryHtml } from '../public/summary.js';
+import { summaryHtml, summaryInlineHtml } from '../public/summary.js';
 
 test('a plain one-line summary becomes a single paragraph', () => {
   assert.equal(summaryHtml('Build finished.'), '<p>Build finished.</p>');
@@ -64,4 +64,28 @@ test('a backtick without a pair stays as typed', () => {
 
 test('an empty summary renders nothing', () => {
   assert.equal(summaryHtml(undefined), '');
+});
+
+test('inline: line breaks become spaces in one flowing line', () => {
+  assert.equal(summaryInlineHtml('First\nSecond\n\nThird'), 'First Second Third');
+});
+
+test('inline: dash bullets become bullet marks', () => {
+  assert.equal(summaryInlineHtml('Checks:\n- one\n- two'), 'Checks: • one • two');
+});
+
+test('inline: bold and code are formatted', () => {
+  assert.equal(summaryInlineHtml('**Files (`a.js`):** done'), '<b>Files (<code>a.js</code>):</b> done');
+});
+
+test('inline: html is escaped', () => {
+  assert.equal(summaryInlineHtml('<img onerror=x> `<b>`'), '&lt;img onerror=x&gt; <code>&lt;b&gt;</code>');
+});
+
+test('inline: a plain short line is returned as typed', () => {
+  assert.equal(summaryInlineHtml('Build finished.'), 'Build finished.');
+});
+
+test('inline: empty text renders nothing', () => {
+  assert.equal(summaryInlineHtml(''), '');
 });

@@ -19,7 +19,7 @@ const $app = document.getElementById('app');
 const $dialog = document.getElementById('dialog');
 const $toast = document.getElementById('toast');
 
-import { summaryHtml } from './summary.js';
+import { summaryHtml, summaryInlineHtml } from './summary.js';
 
 // ---------- helpers ----------
 
@@ -369,7 +369,7 @@ function cardHtml(t) {
       ${reviewHtml(t)}
       ${usageChip(t)}
       ${bar}
-      ${line ? `<span class="sub">${esc(cut(line, 140))}</span>` : ''}
+      ${line ? `<span class="sub">${summaryInlineHtml(line)}</span>` : ''}
       <span class="sub">${esc(meta)}</span>
       ${marks}
     </button>${actions}</article>`;

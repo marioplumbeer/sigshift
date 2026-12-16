@@ -11,6 +11,7 @@ const inline = (s) => {
   return bold(lifted).replace(/\0(\d+)\0/g, (_, i) => `<code>${codes[i]}</code>`);
 };
 const isBullet = (line) => /^\s*- /.test(line);
+const normalize = (text) => escapeHtml(String(text ?? '')).replace(/\r\n?/g, '\n').replace(/\0/g, '').trim();
 
 function blockHtml(lines) {
   const out = [];
@@ -29,10 +30,19 @@ function blockHtml(lines) {
 }
 
 export function summaryHtml(text) {
-  const clean = escapeHtml(String(text ?? '')).replace(/\r\n?/g, '\n').replace(/\0/g, '').trim();
+  const clean = normalize(text);
   if (!clean) return '';
   return clean
     .split(/\n{2,}/)
     .map((block) => blockHtml(block.split('\n')))
     .join('');
+}
+
+// One flowing line for places too small for paragraphs and lists, such as board cards.
+export function summaryInlineHtml(text) {
+  const lines = normalize(text)
+    .split('\n')
+    .map((l) => l.trim().replace(/^- /, '• '))
+    .filter(Boolean);
+  return inline(lines.join(' '));
 }
