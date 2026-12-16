@@ -81,6 +81,40 @@ CREATE TABLE IF NOT EXISTS task_sessions (
   PRIMARY KEY (task_id, resume_session_id)
 );
 
+CREATE TABLE IF NOT EXISTS approval_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  task_id INTEGER NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  stage TEXT NOT NULL,
+  requester_name TEXT,
+  requester_host_id TEXT,
+  requester_resume_id TEXT,
+  escalated_reason TEXT,
+  created_at TEXT NOT NULL,
+  closed_at TEXT,
+  outcome TEXT
+);
+CREATE INDEX IF NOT EXISTS approval_requests_task ON approval_requests(task_id);
+
+CREATE TABLE IF NOT EXISTS reviewers (
+  token_hash TEXT PRIMARY KEY,
+  name TEXT NOT NULL,
+  host_session_id TEXT,
+  resume_session_id TEXT,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS reviews (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  request_id INTEGER NOT NULL REFERENCES approval_requests(id) ON DELETE CASCADE,
+  reviewer_name TEXT NOT NULL,
+  reviewer_token_hash TEXT NOT NULL,
+  verdict TEXT NOT NULL,
+  effect TEXT NOT NULL,
+  reasons TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS reviews_request ON reviews(request_id);
+
 CREATE TABLE IF NOT EXISTS settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
@@ -105,6 +139,10 @@ function ensureBoards(db: DatabaseSync) {
     db.exec('ALTER TABLE tasks ADD COLUMN board_id INTEGER REFERENCES boards(id)');
   }
   db.exec('CREATE INDEX IF NOT EXISTS tasks_board ON tasks(board_id)');
+  const boardCols = db.prepare('PRAGMA table_info(boards)').all() as Array<{ name: string }>;
+  if (!boardCols.some((c) => c.name === 'review_mode')) {
+    db.exec("ALTER TABLE boards ADD COLUMN review_mode TEXT NOT NULL DEFAULT 'always'");
+  }
   if (!db.prepare('SELECT 1 FROM boards LIMIT 1').get()) {
     db.prepare('INSERT INTO boards (name, position, created_at) VALUES (?, 1, ?)').run('Default', new Date().toISOString());
   }

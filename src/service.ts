@@ -4,6 +4,10 @@ import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tx } from './db.ts';
 import type { UsageReport } from './usage-report.ts';
+import { ApprovalRequests } from './approvals.ts';
+import { REVIEW_MODES, REVIEW_MODE_NAMES, isReviewMode } from './review-mode.ts';
+import type { ReviewModeName } from './review-mode.ts';
+import { ListenerRegistry } from './listeners.ts';
 import * as m from './machine.ts';
 import type { Actor, Stage } from './machine.ts';
 
@@ -52,12 +56,16 @@ export class Kanban {
   labels: Record<Stage, string> = { ...m.LABELS };
   /** Column order in use. */
   order: Stage[] = [...m.STAGES];
+  /** Which tasks have an agent inside wait_for_approval. */
+  listeners = new ListenerRegistry(20_000, (id) => !this.rowGone(id) && this.changed(id));
 
+  requests: ApprovalRequests;
   /** Estimated tokens per task; none when the transcripts folder is not mounted. */
   usage: UsageReport | null;
 
-  constructor(db: DatabaseSync, dataDir: string, opts: { usage?: UsageReport | null } = {}) {
+  constructor(db: DatabaseSync, dataDir: string, opts: { requests?: ApprovalRequests; usage?: UsageReport | null } = {}) {
     this.db = db;
+    this.requests = opts.requests ?? new ApprovalRequests(db);
     this.usage = opts.usage ?? null;
     this.labels = this.loadLabels();
     this.order = this.loadOrder();
@@ -135,7 +143,7 @@ export class Kanban {
   boards() {
     const rows = this.db
       .prepare(
-        `SELECT b.id, b.name,
+        `SELECT b.id, b.name, b.review_mode,
                 COUNT(t.id) AS tasks,
                 COALESCE(SUM(t.gate = 'awaiting_approval' AND t.stage != 'backlog'), 0) AS waiting
          FROM boards b LEFT JOIN tasks t ON t.board_id = b.id AND t.parent_id IS NULL
@@ -148,7 +156,17 @@ export class Kanban {
       tasks: Number(r.tasks),
       waiting: Number(r.waiting),
       is_default: i === 0,
+      review_mode: r.review_mode as ReviewModeName,
     }));
+  }
+
+  /** Whether reviewer agents may decide on this board (`when_escalated`) or only advise Mario (`always`). Read fresh on every verdict. */
+  setBoardReviewMode(id: number, mode: unknown) {
+    const board = this.boardRef(id);
+    if (!isReviewMode(mode)) throw new KanbanError('invalid', `review_mode must be one of: ${REVIEW_MODE_NAMES.join(', ')}.`);
+    this.db.prepare('UPDATE boards SET review_mode = ? WHERE id = ?').run(mode, board.id);
+    this.events.emit('change', { taskId: 0 });
+    return this.boards().find((b) => b.id === board.id)!;
   }
 
   /** The board that takes tasks created without naming one: the first in the list. */
@@ -277,9 +295,39 @@ export class Kanban {
     return r.session_name === s.name;
   }
 
+  // ---------- for the review desk ----------
+
+  topLevelTask(id: number): Row {
+    return this.topLevel(id);
+  }
+
+  stageLabel(stage: string): string {
+    return this.labels[stage as Stage];
+  }
+
+  boardIdOf(ref: unknown): number {
+    return this.boardRef(ref).id;
+  }
+
+  approveAs(id: number, reviewerName: string): void {
+    this.approve(id, 'agent', reviewerName);
+  }
+
+  sendBackAs(id: number, note: string, reviewerName: string): void {
+    this.sendBack(id, note, reviewerName);
+  }
+
+  noteReview(id: number, text: string, reviewerName: string): void {
+    tx(this.db, () => {
+      this.log(id, 'agent', 'review', text, reviewerName);
+      this.touch(id);
+    });
+    this.changed(id);
+  }
+
   // ---------- reads ----------
 
-  private marks(taskId: number): Record<string, 'you' | 'auto'> {
+  private marks(taskId: number): Record<string, 'you' | 'auto' | 'agent'> {
     const rows = this.db.prepare('SELECT stage, by FROM gates WHERE task_id = ?').all(taskId) as Row[];
     return Object.fromEntries(rows.map((r) => [r.stage, r.by]));
   }
@@ -331,18 +379,44 @@ export class Kanban {
       status: r.status as string,
       auto_run: !!r.auto_run,
       waiting_for_you: !r.parent_id && stage !== 'backlog' && r.gate === 'awaiting_approval',
+      ...this.waitClock(r),
+      listening: !r.parent_id && r.gate === 'awaiting_approval' && this.listeners.isListening(r.id as number),
       turn: r.parent_id ? ('none' as m.Turn) : m.turn(stage, r.gate),
       feedback: r.feedback as string,
       summary: r.summary as string,
       session: this.sessionOf(r),
       usage: r.parent_id ? null : (this.usage?.of(r.id) ?? null),
+      review: this.requests.infoFor(r),
       marks: this.marks(r.id),
-      next_action: r.parent_id
-        ? 'Subtask. Update its status with update_task (todo, doing, done).'
-        : m.nextAction({ stage, gate: r.gate, auto_run: !!r.auto_run, feedback: r.feedback }, this.labels, this.order),
+      next_action: r.parent_id ? 'Subtask. Update its status with update_task (todo, doing, done).' : this.nextActionFor(r, stage),
       created_at: r.created_at as string,
       updated_at: r.updated_at as string,
     };
+  }
+
+  private nextActionFor(r: Row, stage: Stage): string {
+    const base = m.nextAction({ stage, gate: r.gate, auto_run: !!r.auto_run, feedback: r.feedback }, this.labels, this.order);
+    if (r.gate !== 'awaiting_approval' || !m.isGated(stage)) return base;
+    const escalated = this.requests.current(r.id)?.escalated_reason;
+    if (escalated) {
+      return `Waiting for Mario. A reviewer escalated this to him: ${escalated} Call wait_for_approval, or stop and read this task again when resumed.`;
+    }
+    return REVIEW_MODES[this.requests.modeNameOf(r.board_id)].decides ? `${base} A reviewer agent may decide first.` : base;
+  }
+
+  /** `waiting_since` and `waiting_ms` of the current approval request; both null when the task is not waiting for approval. */
+  private waitClock(r: Row) {
+    const since = this.waitingSince(r);
+    return { waiting_since: since, waiting_ms: since ? Math.max(0, Date.now() - Date.parse(since)) : null };
+  }
+
+  /** When the current approval request was made, or null if the task is not waiting for approval. */
+  private waitingSince(r: Row): string | null {
+    if (r.parent_id || r.gate !== 'awaiting_approval') return null;
+    const a = this.db
+      .prepare(`SELECT at FROM activity WHERE task_id = ? AND kind = 'approval_request' ORDER BY id DESC LIMIT 1`)
+      .get(r.id) as Row | undefined;
+    return (a?.at as string | undefined) ?? (r.updated_at as string);
   }
 
   private lastActivity(taskId: number) {
@@ -663,6 +737,7 @@ export class Kanban {
       }
       if (r.gate === 'awaiting_approval') return false;
       this.db.prepare(`UPDATE tasks SET gate = 'awaiting_approval', summary = ? WHERE id = ?`).run(body, id);
+      this.requests.openFor(r);
       this.log(id, actor, 'approval_request', `${this.labels[stage]} finished. Waiting for approval.${body ? ' ' + body : ''}`, sessionName);
       this.touch(id);
       return !!r.auto_run;
@@ -672,8 +747,8 @@ export class Kanban {
     return this.view(id);
   }
 
-  /** Approve the current gate. `actor` is 'you' (Mario's click) or 'auto' (Auto-run). */
-  approve(id: number, actor: 'you' | 'auto') {
+  /** Approve the current gate. `actor` is 'you' (Mario's click), 'auto' (Auto-run) or 'agent' (a reviewer, named in `by`). */
+  approve(id: number, actor: 'you' | 'auto' | 'agent', by?: string) {
     tx(this.db, () => {
       const r = this.topLevel(id);
       const stage = r.stage as Stage;
@@ -687,15 +762,16 @@ export class Kanban {
       this.db
         .prepare(`UPDATE tasks SET stage = ?, gate = 'working', feedback = '', summary = '', position = ? WHERE id = ?`)
         .run(next, this.nextPosition(next), id);
-      const who = actor === 'you' ? 'Mario approved' : 'Auto-run approved';
-      this.log(id, actor, 'gate', `${who} ${this.labels[stage]}. Moved to ${this.labels[next]}.`);
+      const who = actor === 'you' ? 'Mario approved' : actor === 'agent' ? `Reviewer "${by}" approved` : 'Auto-run approved';
+      this.log(id, actor, 'gate', `${who} ${this.labels[stage]}. Moved to ${this.labels[next]}.`, actor === 'agent' ? by : null);
+      this.requests.close(id, 'approved');
       this.touch(id);
     });
     this.changed(id);
     return this.view(id);
   }
 
-  sendBack(id: number, note: string) {
+  sendBack(id: number, note: string, by?: string) {
     const body = clean(note ?? '', 'note', 5000).trim();
     if (!body) throw new KanbanError('invalid', 'A note is required when sending a task back.');
     tx(this.db, () => {
@@ -711,7 +787,14 @@ export class Kanban {
       this.db
         .prepare(`UPDATE tasks SET stage = ?, gate = 'changes_requested', feedback = ?, summary = '', position = ? WHERE id = ?`)
         .run(target, body, this.nextPosition(target), id);
-      this.log(id, 'you', 'gate', `Mario sent ${this.labels[stage]} back to ${this.labels[target]}: ${body}`);
+      this.log(
+        id,
+        by ? 'agent' : 'you',
+        'gate',
+        `${by ? `Reviewer "${by}"` : 'Mario'} sent ${this.labels[stage]} back to ${this.labels[target]}: ${body}`,
+        by ?? null,
+      );
+      this.requests.close(id, 'denied');
       this.touch(id);
     });
     this.changed(id);
@@ -725,10 +808,11 @@ export class Kanban {
       if (r.stage !== 'deploy') {
         throw new KanbanError('invalid', `advance_stage only applies in Deploy. ${this.base(r).next_action}`);
       }
+      const next = m.nextStage('deploy', this.order)!;
       this.db
-        .prepare(`UPDATE tasks SET stage = 'postdeploy', gate = 'working', position = ? WHERE id = ?`)
-        .run(this.nextPosition('postdeploy'), id);
-      this.log(id, actor, 'stage', 'Deployed. Moved to Post-deploy.', sessionName);
+        .prepare(`UPDATE tasks SET stage = ?, gate = 'working', position = ? WHERE id = ?`)
+        .run(next, this.nextPosition(next), id);
+      this.log(id, actor, 'stage', `Deployed. Moved to ${this.labels[next]}.`, sessionName);
       this.touch(id);
     });
     this.changed(id);
@@ -845,10 +929,12 @@ export class Kanban {
       return r.gate === 'awaiting_approval' && m.isGated(r.stage);
     };
     if (!isWaiting()) return Promise.resolve({ timed_out: false, task: this.view(id) });
+    this.listeners.started(id);
     return new Promise((resolve) => {
       const done = (timedOut: boolean) => {
         clearTimeout(timer);
         this.events.off('change', onChange);
+        this.listeners.ended(id);
         resolve({ timed_out: timedOut, task: this.view(id) });
       };
       const onChange = (e: { taskId: number }) => {
