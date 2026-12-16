@@ -65,10 +65,12 @@ Do not start work that has no task. Create the task first.
 
 While working:
 - Keep the task current: update_task for the plan and checklist, log_progress for short factual updates, attach_media for screenshots and other evidence.
-- A task moves through stages in Mario's column order. Design, Build, Evals, Review and Post-deploy each end with Mario's approval. You cannot approve: finish the stage, call request_approval with what you did and the evidence, then wait_for_approval.
+- A task moves through stages in Mario's column order. Design, Build, Evals, Review and Post-deploy each end with Mario's approval. You cannot approve: finish the stage, call request_approval with what you did and the evidence, then wait_for_approval. On a board where reviewer agents may decide, one can approve or send the stage back before Mario does; you wait the same way.
 - Keep waiting. When wait_for_approval returns timed_out: true, call it again straight away, as many times as it takes. Do not end your turn, do not ask Mario whether to keep waiting, and do not stop to summarise: a stopped session never learns that he approved. Only stop when the task comes back approved, sent back, or Mario tells you to stop.
 - After every task read, follow next_action. If the stage is sent back, read the notes in the activity log and redo the stage.
-- Deploy has no approval: once deployed, call advance_stage.`;
+- Deploy has no approval: once deployed, call advance_stage.
+
+If Mario asks you to review other agents' work, use the reviewer prompt instead of working a task. You never review work you asked approval for yourself.`;
 
 export function createMcpServer(k: Kanban, reviews: ReviewDesk, publicUrl: string): McpServer {
   const server = new McpServer({ name: 'sigshift', version: '0.1.0' }, { instructions: INSTRUCTIONS });
