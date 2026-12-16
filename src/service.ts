@@ -3,6 +3,7 @@ import { EventEmitter } from 'node:events';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tx } from './db.ts';
+import type { UsageReport } from './usage-report.ts';
 import { ApprovalRequests } from './approvals.ts';
 import { REVIEW_MODES, REVIEW_MODE_NAMES, isReviewMode } from './review-mode.ts';
 import type { ReviewModeName } from './review-mode.ts';
@@ -59,10 +60,13 @@ export class Kanban {
   listeners = new ListenerRegistry(20_000, (id) => !this.rowGone(id) && this.changed(id));
 
   requests: ApprovalRequests;
+  /** Estimated tokens per task; none when the transcripts folder is not mounted. */
+  usage: UsageReport | null;
 
-  constructor(db: DatabaseSync, dataDir: string, opts: { requests?: ApprovalRequests } = {}) {
+  constructor(db: DatabaseSync, dataDir: string, opts: { requests?: ApprovalRequests; usage?: UsageReport | null } = {}) {
     this.db = db;
     this.requests = opts.requests ?? new ApprovalRequests(db);
+    this.usage = opts.usage ?? null;
     this.labels = this.loadLabels();
     this.order = this.loadOrder();
     this.dir = join(dataDir, 'media');
@@ -381,6 +385,7 @@ export class Kanban {
       feedback: r.feedback as string,
       summary: r.summary as string,
       session: this.sessionOf(r),
+      usage: r.parent_id ? null : (this.usage?.of(r.id) ?? null),
       review: this.requests.infoFor(r),
       marks: this.marks(r.id),
       next_action: r.parent_id ? 'Subtask. Update its status with update_task (todo, doing, done).' : this.nextActionFor(r, stage),
@@ -713,6 +718,11 @@ export class Kanban {
     this.db
       .prepare('UPDATE tasks SET session_name = ?, host_session_id = ?, resume_session_id = ? WHERE id = ?')
       .run(s.name!, s.host_session_id ?? null, s.resume_session_id ?? null, r.id);
+    if (s.resume_session_id) {
+      this.db
+        .prepare('INSERT OR IGNORE INTO task_sessions (task_id, resume_session_id, session_name, since) VALUES (?,?,?,?)')
+        .run(r.id, s.resume_session_id, s.name!, this.now());
+    }
     if (!owned) this.log(r.id, actor, 'session', `Linked to session "${s.name}".`, s.name);
     else if (!same) this.log(r.id, actor, 'session', `Session changed from "${this.sessionLabel(r)}" to "${s.name}".`, s.name);
   }

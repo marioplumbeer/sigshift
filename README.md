@@ -76,6 +76,14 @@ Start a reviewer with the MCP prompt `reviewer` (in Claude Code: `/mcp__sigshift
 
 The session ids are given by the agents themselves, so this guards against mistakes, not against an agent that invents ids. The web API (what the board page calls) has no login and can still approve.
 
+## Token usage
+
+Every task read (`get_task`, the web API) includes `usage`: the estimated tokens spent on the task, with a row per model (the exact model id, such as `claude-sonnet-5-5`): input, output, cache read, cache write and total. It is `null` when nothing is recorded.
+
+The numbers are an estimate. The board reads the whole Claude Code transcript of every session linked to the task and adds it up. A session that worked on several tasks counts in full on each of them, so do not add the tasks of one session together.
+
+Set `CLAUDE_PROJECTS_DIR` in `.env` to your transcripts folder (for example `/Users/you/.claude/projects`); `compose.yaml` mounts it read-only. Only the model name and the token counters are read. A model call written to the transcript in several pieces is counted once. Without the folder, no usage is shown.
+
 ## Develop
 
 ```bash
