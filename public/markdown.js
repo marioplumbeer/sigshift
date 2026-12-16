@@ -49,3 +49,16 @@ export function renderMarkdown(source) {
   }
   return html.join('');
 }
+
+// One flowing line for places too small for blocks, such as board cards. Links show only
+// their label, because a card is a button and cannot hold a link.
+export function renderInlineMarkdown(source) {
+  const flat = String(source ?? '')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.trim().replace(/^#{1,6}\s+/, '').replace(LIST_ITEM, '• $1'))
+    .filter((l) => l && !/^```/.test(l))
+    .join(' ')
+    .replace(/\[([^\]\n]+)\]\(([^)\s]+)\)/g, '$1');
+  return inline(flat);
+}

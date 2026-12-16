@@ -87,7 +87,7 @@ label.row { display: flex; align-items: center; gap: 8px; min-height: 44px; curs
 .card.dragging { opacity: .4; }
 .card .body { display: flex; flex-direction: column; gap: 8px; padding: 12px; background: none; border: 0; text-align: left; width: 100%; cursor: pointer; }
 .card .title { font-weight: 600; }
-.card .sub { color: var(--text-3); font-size: 13px; }
+.card .sub { color: var(--text-3); font-size: 13px; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 .card .actions { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; }
 .bar { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--text-3); }
 .bar i { flex: 1; height: 6px; border-radius: 3px; background: var(--line); position: relative; overflow: hidden; }
@@ -135,7 +135,7 @@ details .stack { display: flex; flex-direction: column; gap: 8px; padding-bottom
 .md ul { list-style: disc; }
 .md ol { list-style: decimal; }
 .md li { list-style: inherit; }
-.md code { background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 0.92em; }
+.md code, .card .sub code { background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 0.92em; }
 .md pre { background: var(--page); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-x: auto; }
 .md pre code { border: 0; padding: 0; background: none; }
 .log .claude { border-left-color: var(--brand); }
