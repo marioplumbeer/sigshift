@@ -247,3 +247,13 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
   .colrow { grid-template-columns: 16px 1fr 76px; gap: 6px; }
   #toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
+
+/* approval wait timer */
+.waitchip { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 4px 10px 4px 8px; border-radius: 12px; line-height: 1.25; font-size: 12px; font-weight: 600; border: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
+.waitchip .timer { font-variant-numeric: tabular-nums; min-width: 3.2em; }
+.waitchip .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--warn-icon); flex: none; }
+.waitchip.live .dot { animation: pulse 1.6s ease-in-out infinite; }
+.waitchip.idle { border-style: dashed; }
+.waitchip.idle .dot { background: transparent; border: 2px solid var(--warn-icon); }
+@keyframes pulse { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .waitchip.live .dot { animation: none; } }
