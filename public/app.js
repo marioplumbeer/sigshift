@@ -1,5 +1,7 @@
 // sigshift UI. Plain JS, no build step. All state lives on the server.
 
+import { renderMarkdown } from './markdown.js';
+
 // Stage ids are fixed. Names come from the server (defaults plus any the user renamed).
 // Order is the workflow: approving a stage moves the task one column to the right.
 const STAGES = [];
@@ -16,6 +18,8 @@ const state = { tasks: [], boards: [], boardId: Number(localStorage.getItem('sig
 const $app = document.getElementById('app');
 const $dialog = document.getElementById('dialog');
 const $toast = document.getElementById('toast');
+
+import { summaryHtml } from './summary.js';
 
 // ---------- helpers ----------
 
@@ -464,7 +468,7 @@ function activityHtml(t) {
     <div class="addrow"><input type="text" data-add="note" placeholder="Add a note" aria-label="Add a note"><button class="btn outline" data-action="add-note">Add</button></div>
     <ul class="log">${t.activity
       .map(
-        (a) => `<li class="${esc(a.actor)}"><div class="who"><b>${esc(WHO[a.actor] || a.actor)}</b>${a.session_name && a.actor === 'claude' ? ` (${esc(a.session_name)})` : ''}, ${esc(ago(a.at))}</div><div>${esc(a.text)}</div></li>`,
+        (a) => `<li class="${esc(a.actor)}"><div class="who"><b>${esc(WHO[a.actor] || a.actor)}</b>${a.session_name && a.actor === 'claude' ? ` (${esc(a.session_name)})` : ''}, ${esc(ago(a.at))}</div><div class="md">${renderMarkdown(a.text)}</div></li>`,
       )
       .join('')}</ul></section>`;
 }
@@ -495,7 +499,7 @@ function taskHtml(t) {
 
   let attn = '';
   if (!isSub && t.waiting_for_you) {
-    attn = `<div class="attn"><div class="msg"><b>${esc(t.stage_label)} finished. Approve to move to ${esc(next[1])}.</b>${t.summary ? `<div>${esc(t.summary)}</div>` : ''}${reviewHtml(t, true)}</div>
+    attn = `<div class="attn"><div class="msg"><b>${esc(t.stage_label)} finished. Approve to move to ${esc(next[1])}.</b>${t.summary ? `<div class="summary">${summaryHtml(t.summary)}</div>` : ''}${reviewHtml(t, true)}</div>
       <div class="btns">${t.session?.open_url ? `<a class="btn warn" href="${esc(t.session.open_url)}">Open session</a>` : ''}
       <button class="btn warn" data-action="send-back">Send back</button>
       <button class="btn primary" data-action="approve" data-id="${t.id}">Approve ${esc(t.stage_label.toLowerCase())}</button></div></div>`;
@@ -516,8 +520,7 @@ function taskHtml(t) {
               (s) => `<div class="sub-row"><select data-change="sub-status" data-sub="${s.id}" aria-label="Status of ${esc(s.title)}">${['todo', 'doing', 'done'].map((x) => `<option value="${x}"${x === s.status ? ' selected' : ''}>${{ todo: 'To do', doing: 'Doing', done: 'Done' }[x]}</option>`).join('')}</select><a href="#/task/${s.id}">${esc(s.title)}</a><button class="icon-btn" aria-label="Remove ${esc(s.title)}" data-action="remove-sub" data-sub="${s.id}">×</button></div>`,
             )
             .join('')}${addRow('subtask', 'Add a subtask')}</section>`
-    }
-    ${activityHtml(t)}</aside>`;
+    }</aside>`;
 
   return `${header}${track}${attn}<div class="wrap"><div class="main">
     <div>${crumb}<input type="text" class="title-input plain" data-field="title" data-orig="${esc(t.title)}" value="${esc(t.title)}" aria-label="Title"></div>
@@ -526,6 +529,7 @@ function taskHtml(t) {
     <section class="sec"><h2>Acceptance criteria</h2>${itemsHtml(t.criteria, 'criteria')}${addRow('criteria', 'Add a criterion')}</section>
     <section class="sec"><h2>Testing</h2><textarea class="plain" data-field="testing" data-orig="${esc(t.testing)}" aria-label="Testing" placeholder="How we will know it works">${esc(t.testing)}</textarea></section>
     <section class="sec"><h2>Media</h2>${mediaHtml(t)}</section>
+    <div class="sec">${activityHtml(t)}</div>
     <div class="footer-actions"><button class="btn warn small" data-action="delete-task">Delete ${isSub ? 'subtask' : 'task'}</button></div>
   </div>${side}</div>`;
 }
