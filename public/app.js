@@ -494,7 +494,7 @@ function taskHtml(t) {
   const idx = STAGES.findIndex(([id]) => id === t.stage);
   const header = `<header class="topbar">
     <button class="link" data-action="back">${isSub ? 'Back to task' : 'Back to board'}</button>
-    <span class="note">Task ${t.id} · ${esc(t.board)}</span>${turnPill(t)}${waitChip(t)}<span style="margin-right:auto"></span>
+    <span class="note">Task ${t.id} · ${esc(t.board)}</span>${turnPill(t)}${waitChip(t)}${!isSub && t.waiting_for_you ? '<button class="link" data-action="jump-pending">Go to approval</button>' : ''}<span style="margin-right:auto"></span>
     ${
       isSub
         ? ''
@@ -589,6 +589,7 @@ const actions = {
   open: (el) => (location.hash = `#/task/${el.dataset.id}`),
   back: () => (location.hash = state.task?.parent ? `#/task/${state.task.parent.id}` : '#/'),
   approve: (el) => approve(Number(el.dataset.id)),
+  'jump-pending': () => document.getElementById('pending-approval')?.scrollIntoView({ behavior: 'smooth', block: 'center' }),
   'toggle-needs': () => ((state.needs = !state.needs), render()),
   copy: (el) => copyText(el.dataset.text),
   'session-tasks': () => {
