@@ -54,8 +54,15 @@ test('guard: foreign Host and foreign Origin are refused', async () => {
 
 test('MCP: tools are listed and the full gate loop works end to end', async () => {
   const client = await mcpClient();
+  const instructions = client.getInstructions() ?? '';
+  for (const tool of ['list_boards', 'list_tasks', 'create_task', 'claim_task', 'request_approval', 'wait_for_approval', 'advance_stage']) {
+    assert.ok(instructions.includes(tool), `instructions mention ${tool}`);
+  }
+  assert.match(instructions, /no task\. Create the task first/);
+  assert.match(instructions, /call it again straight away/);
+  assert.match(instructions, /do not end your turn/i);
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
-  assert.deepEqual(names, ['advance_stage', 'attach_media', 'claim_task', 'create_task', 'get_task', 'list_boards', 'list_tasks', 'log_progress', 'request_approval', 'update_task', 'wait_for_approval']);
+  assert.deepEqual(names, ['advance_stage', 'attach_media', 'claim_task', 'create_task', 'get_review_context', 'get_task', 'list_boards', 'list_pending_reviews', 'list_tasks', 'log_progress', 'register_reviewer', 'request_approval', 'submit_review', 'update_task', 'wait_for_approval']);
   assert.ok(!names.some((n) => /approve$/.test(n) || n === 'send_back'), 'Claude must have no approve tool');
 
   const created = await call(client, 'create_task', { title: 'Gate loop', problem: 'p', checklist: ['a'] });
@@ -171,4 +178,56 @@ test('boards: REST manages them and MCP places tasks by board name', async () =>
   await fetch(`${base}/api/tasks/${t.data.id}`, { method: 'DELETE' });
   assert.equal((await fetch(`${base}/api/boards/${board.id}`, { method: 'DELETE' })).status, 200);
   assert.equal((await fetch(`${base}/api/boards/${board.id}`, { method: 'PATCH', headers: json, body: '{"name":"x"}' })).status, 404);
+});
+
+test('MCP: another agent reviews a request, the board setting decides if it counts, and the requester wakes up', async () => {
+  const requester = await mcpClient();
+  const reviewer = await mcpClient();
+  const boards = await (await json('/api/boards')).json();
+  const boardId = boards[0].id;
+
+  // The setting is changed over the web API, no restart.
+  const set = await json(`/api/boards/${boardId}`, 'PATCH', { review_mode: 'when_escalated' });
+  assert.equal(set.status, 200);
+  assert.equal((await set.json()).review_mode, 'when_escalated');
+  assert.equal((await json(`/api/boards/${boardId}`, 'PATCH', { review_mode: 'never' })).status, 400);
+  assert.equal((await json(`/api/boards/${boardId}`, 'PATCH', {})).status, 400);
+
+  const id = (await call(requester, 'create_task', { title: 'Reviewed over MCP' })).data.id;
+  await call(requester, 'claim_task', { task_id: id, ...SESSION });
+  const asked = (await call(requester, 'request_approval', { task_id: id, summary: 'done' })).data;
+  assert.equal(asked.review.reviewers_decide, true);
+
+  // The requester cannot review its own request, even by registering with its own ids.
+  const own = (await call(requester, 'register_reviewer', { name: 'Me', host_session_id: SESSION.host_session_id })).data;
+  assert.deepEqual((await call(requester, 'list_pending_reviews', { reviewer_token: own.reviewer_token })).data, []);
+  const refused = await call(requester, 'submit_review', { reviewer_token: own.reviewer_token, task_id: id, request_id: asked.review.request_id, verdict: 'approve', reasons: 'looks fine' });
+  assert.equal(refused.isError, true);
+  assert.match(refused.text, /cannot review it/);
+
+  // A second agent can. No token, no review.
+  assert.equal((await call(reviewer, 'list_pending_reviews', { reviewer_token: 'bogus' })).isError, true);
+  const { reviewer_token } = (await call(reviewer, 'register_reviewer', { name: 'Reviewer 1', host_session_id: 'local_bbbb2222' })).data;
+  const pending = (await call(reviewer, 'list_pending_reviews', { reviewer_token })).data.find((p: any) => p.task_id === id);
+  assert.ok(pending, 'the waiting task is listed for the reviewer');
+  const ctx = (await call(reviewer, 'get_review_context', { reviewer_token, task_id: id })).data;
+  assert.equal(ctx.your_verdict_decides, true);
+  assert.equal(ctx.task.id, id);
+
+  const waiting = call(requester, 'wait_for_approval', { task_id: id, timeout_seconds: 10 });
+  const verdict = await call(reviewer, 'submit_review', { reviewer_token, task_id: id, request_id: pending.request_id, verdict: 'approve', reasons: 'checked the criteria' });
+  assert.equal(verdict.data.effect, 'applied');
+  const woke = (await waiting).data;
+  assert.equal(woke.timed_out, false);
+  assert.equal(woke.task.stage, 'build');
+  assert.equal(woke.task.marks.design, 'agent');
+  assert.match(woke.task.activity[0].text, /Reviewer "Reviewer 1" approved/);
+
+  // The reviewer prompt is offered.
+  const prompts = (await reviewer.listPrompts()).prompts.map((p) => p.name);
+  assert.ok(prompts.includes('reviewer'));
+  const brief = await reviewer.getPrompt({ name: 'reviewer' });
+  assert.match((brief.messages[0]!.content as any).text, /register_reviewer/);
+
+  await json(`/api/boards/${boardId}`, 'PATCH', { review_mode: 'always' });
 });
