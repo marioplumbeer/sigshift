@@ -248,6 +248,18 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
   #toast { bottom: calc(84px + env(safe-area-inset-bottom)); }
 }
 
+/* reviewer agents */
+.reviews { display: flex; flex-direction: column; gap: 6px; align-self: stretch; }
+.reviews:empty { display: none; }
+.reviewchip { font-size: 12px; line-height: 1.35; padding: 5px 9px; border-radius: 10px; border: 1px solid var(--info-line); background: var(--info-bg); color: var(--info-text); text-align: left; }
+.reviewchip.needs { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
+.reviewchip.quiet { border-style: dashed; background: none; color: var(--text-3); }
+.attn .reviews { margin-top: 8px; }
+.boardbox { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.hitl { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-3); }
+.hitl span { flex: none; }
+.hitl select { flex: 1; min-width: 0; }
+
 /* approval wait timer */
 .waitchip { display: inline-flex; align-items: center; gap: 6px; align-self: flex-start; padding: 4px 10px 4px 8px; border-radius: 12px; line-height: 1.25; font-size: 12px; font-weight: 600; border: 1px solid var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
 .waitchip .timer { font-variant-numeric: tabular-nums; min-width: 3.2em; }

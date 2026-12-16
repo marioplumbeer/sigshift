@@ -59,12 +59,12 @@ The server sends Claude a short set of instructions when a session connects: pic
 
 Another agent can check a request and approve it, send it back, or escalate it to you. You decide per board whether that counts.
 
-Set it per board with `PATCH /api/boards/:id` and `{"review_mode": "always"}` or `{"review_mode": "when_escalated"}`. It applies at once, with no restart.
+Set it in **Boards**, under **Human in the loop** for each board, or with `PATCH /api/boards/:id` and `{"review_mode": "always"}` or `{"review_mode": "when_escalated"}`. It applies at once, with no restart.
 
 | Setting | What a reviewer's verdict does |
 |---|---|
-| `always` (default) | Nothing moves. The verdict is recorded as a recommendation, and you approve every gate. |
-| `when_escalated` | Approve moves the task on, deny sends the stage back with the reasons, escalate leaves it waiting and records the reason. |
+| `always` (default) | Nothing moves. The verdict shows on the card as a recommendation, and you approve every gate. |
+| `when_escalated` | Approve moves the task on, deny sends the stage back with the reasons, escalate leaves it waiting with "Needs you" and the reason on the card. |
 
 Rules:
 - The agent that asked for an approval can never review it. The board compares session ids and names.
