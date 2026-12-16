@@ -105,13 +105,6 @@ label.row { display: flex; align-items: center; gap: 8px; min-height: 44px; curs
 .attn { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 8px 0 0; padding: 14px 24px; background: var(--warn-bg); border-top: 1px solid var(--warn-line); border-bottom: 1px solid var(--warn-line); color: var(--warn-text); }
 .attn.info { background: var(--info-bg); border-color: var(--info-line); color: var(--info-text); }
 .attn .msg { flex: 1 1 280px; min-width: 0; }
-.attn .msg div + div { margin-top: 2px; font-weight: 400; }
-.attn .summary { margin-top: 6px; font-weight: 400; }
-.attn .summary p { margin: 0 0 8px; }
-.attn .summary ul { margin: 0 0 8px; padding-left: 20px; }
-.attn .summary li { margin: 2px 0; }
-.attn .summary > :last-child { margin-bottom: 0; }
-.attn .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 .wrap { display: flex; flex-wrap: wrap; gap: 32px 48px; max-width: 1200px; margin: 0 auto; padding: 24px 24px 64px; }
 .main { flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 28px; }
 .side { flex: 1 1 280px; min-width: 260px; max-width: 100%; display: flex; flex-direction: column; gap: 24px; }
@@ -151,6 +144,9 @@ details .stack { display: flex; flex-direction: column; gap: 8px; padding-bottom
 .log .claude { border-left-color: var(--brand); }
 .log .you { border-left-color: var(--warn-line); }
 .log .auto { border-left-color: var(--info-line); }
+.log > li.pending { border: 1px solid var(--warn-line); border-left-width: 4px; border-radius: 8px; background: var(--warn-bg); padding: 12px 14px; }
+.log .pending-label { font-size: 13px; font-weight: 700; color: var(--warn-text); margin-bottom: 6px; }
+.log .pending .btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
 .media { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
 .media figure { margin: 0; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
 .media img, .media video { display: block; width: 100%; max-height: 260px; object-fit: contain; background: #000; }
@@ -250,7 +246,7 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
   .stagebar::-webkit-scrollbar { display: none; }
   .stagebar > div { flex: 0 0 104px; }
   .attn { padding: 12px 16px; }
-  .attn .btns .btn { flex: 1 1 auto; }
+  .log .pending .btns .btn { flex: 1 1 auto; }
   .title-input { font-size: 22px; min-height: 48px; }
   .wrap { gap: 24px; }
   .side { flex-basis: 100%; min-width: 0; }
@@ -270,7 +266,7 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
 .reviewchip { font-size: 12px; line-height: 1.35; padding: 5px 9px; border-radius: 10px; border: 1px solid var(--info-line); background: var(--info-bg); color: var(--info-text); text-align: left; }
 .reviewchip.needs { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
 .reviewchip.quiet { border-style: dashed; background: none; color: var(--text-3); }
-.attn .reviews { margin-top: 8px; }
+.log .pending .reviews { margin-top: 8px; }
 .boardbox { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .hitl { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-3); }
 .hitl span { flex: none; }

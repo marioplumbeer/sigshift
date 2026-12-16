@@ -19,7 +19,7 @@ const $app = document.getElementById('app');
 const $dialog = document.getElementById('dialog');
 const $toast = document.getElementById('toast');
 
-import { summaryHtml } from './summary.js';
+import { pendingIndex } from './pending.js';
 
 // ---------- helpers ----------
 
@@ -463,20 +463,35 @@ function sessionCardHtml(t) {
     <p class="note">The change is logged in Activity.</p></section>`;
 }
 
+const WAITING_BUTTONS = (t) => `<div class="btns">${t.session?.open_url ? `<a class="btn warn" href="${esc(t.session.open_url)}">Open session</a>` : ''}
+  <button class="btn warn" data-action="send-back">Send back</button>
+  <button class="btn primary" data-action="approve" data-id="${t.id}">Approve ${esc(t.stage_label.toLowerCase())}</button></div>`;
+
+// The request that is waiting for the user carries the decision, so the buttons sit next to what is being approved.
+function pendingEntryHtml(t, body) {
+  return `<li class="claude pending" id="pending-approval"><div class="pending-label">Waiting for your approval</div>
+    <div class="md">${body}</div>${reviewHtml(t, true)}${WAITING_BUTTONS(t)}</li>`;
+}
+
 function activityHtml(t) {
+  const waiting = !t.parent_id && t.waiting_for_you;
+  const pending = pendingIndex(t.activity, waiting);
+  const fallback = waiting && pending < 0 ? pendingEntryHtml(t, `<p>${esc(t.stage_label)} finished. Waiting for approval.</p>`) : '';
+  const entries = t.activity
+    .map((a, i) =>
+      i === pending
+        ? pendingEntryHtml(t, renderMarkdown(a.text))
+        : `<li class="${esc(a.actor)}"><div class="who"><b>${esc(WHO[a.actor] || a.actor)}</b>${a.session_name && a.actor === 'claude' ? ` (${esc(a.session_name)})` : ''}, ${esc(ago(a.at))}</div><div class="md">${renderMarkdown(a.text)}</div></li>`,
+    )
+    .join('');
   return `<section><h2>Activity</h2>
     <div class="addrow"><input type="text" data-add="note" placeholder="Add a note" aria-label="Add a note"><button class="btn outline" data-action="add-note">Add</button></div>
-    <ul class="log">${t.activity
-      .map(
-        (a) => `<li class="${esc(a.actor)}"><div class="who"><b>${esc(WHO[a.actor] || a.actor)}</b>${a.session_name && a.actor === 'claude' ? ` (${esc(a.session_name)})` : ''}, ${esc(ago(a.at))}</div><div class="md">${renderMarkdown(a.text)}</div></li>`,
-      )
-      .join('')}</ul></section>`;
+    <ul class="log">${fallback}${entries}</ul></section>`;
 }
 
 function taskHtml(t) {
   const isSub = !!t.parent_id;
   const idx = STAGES.findIndex(([id]) => id === t.stage);
-  const next = STAGES[idx + 1];
   const header = `<header class="topbar">
     <button class="link" data-action="back">${isSub ? 'Back to task' : 'Back to board'}</button>
     <span class="note">Task ${t.id} · ${esc(t.board)}</span>${turnPill(t)}${waitChip(t)}<span style="margin-right:auto"></span>
@@ -497,15 +512,10 @@ function taskHtml(t) {
         return `<div class="${cls}"><b>${label}</b><small>${gated && k !== 'none' ? ICON[k] + MARK_TEXT[k] : gated ? ICON.none : ''}</small></div>`;
       }).join('')}</div>`;
 
-  let attn = '';
-  if (!isSub && t.waiting_for_you) {
-    attn = `<div class="attn"><div class="msg"><b>${esc(t.stage_label)} finished. Approve to move to ${esc(next[1])}.</b>${t.summary ? `<div class="summary">${summaryHtml(t.summary)}</div>` : ''}${reviewHtml(t, true)}</div>
-      <div class="btns">${t.session?.open_url ? `<a class="btn warn" href="${esc(t.session.open_url)}">Open session</a>` : ''}
-      <button class="btn warn" data-action="send-back">Send back</button>
-      <button class="btn primary" data-action="approve" data-id="${t.id}">Approve ${esc(t.stage_label.toLowerCase())}</button></div></div>`;
-  } else if (!isSub && t.gate === 'changes_requested' && t.stage !== 'backlog') {
-    attn = `<div class="attn info"><div class="msg"><b>Sent back to ${esc(t.stage_label)}.</b><div>${esc(t.feedback)}</div></div></div>`;
-  }
+  const attn =
+    !isSub && t.gate === 'changes_requested' && t.stage !== 'backlog'
+      ? `<div class="attn info"><div class="msg"><b>Sent back to ${esc(t.stage_label)}.</b><div>${esc(t.feedback)}</div></div></div>`
+      : '';
 
   const crumb = t.parent ? `<a class="crumb" href="#/task/${t.parent.id}">← ${esc(t.parent.title)}</a>` : '';
   const side = `<aside class="side">
