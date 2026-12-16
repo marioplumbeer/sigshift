@@ -20,6 +20,7 @@ const $dialog = document.getElementById('dialog');
 const $toast = document.getElementById('toast');
 
 import { pendingIndex } from './pending.js';
+import { fieldViewHtml } from './fields.js';
 
 // ---------- helpers ----------
 
@@ -528,11 +529,11 @@ function taskHtml(t) {
     }</aside>`;
 
   return `${header}${track}<div class="wrap"><div class="main">
-    <div>${crumb}<input type="text" class="title-input plain" data-field="title" data-orig="${esc(t.title)}" value="${esc(t.title)}" aria-label="Title"></div>
-    <section class="sec"><h2>Problem</h2><textarea class="plain" data-field="problem" data-orig="${esc(t.problem)}" aria-label="Problem" placeholder="What is wrong, and why it matters">${esc(t.problem)}</textarea></section>
-    <section class="sec"><h2>Solution</h2><textarea class="plain" data-field="solution" data-orig="${esc(t.solution)}" aria-label="Solution" placeholder="What will change">${esc(t.solution)}</textarea></section>
+    <div>${crumb}${fieldHtml('title', 'Title', 'Title', t.title, false)}</div>
+    <section class="sec"><h2>Problem</h2>${fieldHtml('problem', 'Problem', 'What is wrong, and why it matters', t.problem, true)}</section>
+    <section class="sec"><h2>Solution</h2>${fieldHtml('solution', 'Solution', 'What will change', t.solution, true)}</section>
     <section class="sec"><h2>Acceptance criteria</h2>${itemsHtml(t.criteria, 'criteria')}${addRow('criteria', 'Add a criterion')}</section>
-    <section class="sec"><h2>Testing</h2><textarea class="plain" data-field="testing" data-orig="${esc(t.testing)}" aria-label="Testing" placeholder="How we will know it works">${esc(t.testing)}</textarea></section>
+    <section class="sec"><h2>Testing</h2>${fieldHtml('testing', 'Testing', 'How we will know it works', t.testing, true)}</section>
     <section class="sec"><h2>Media</h2>${mediaHtml(t)}</section>
     <div class="sec">${activityHtml(t)}</div>
     <div class="footer-actions"><button class="btn warn small" data-action="delete-task">Delete ${isSub ? 'subtask' : 'task'}</button></div>
@@ -570,6 +571,15 @@ function markCurrentColumn() {
   });
 }
 document.addEventListener('scroll', (e) => e.target.classList?.contains('board') && markCurrentColumn(), true);
+
+// Shows the formatted text; the editor opens on focus and saving happens on focusout.
+function fieldHtml(field, label, placeholder, value, multiline) {
+  const attrs = `data-field="${field}" data-orig="${esc(value)}" aria-label="${label}" hidden`;
+  const editor = multiline
+    ? `<textarea class="plain" ${attrs} placeholder="${esc(placeholder)}">${esc(value)}</textarea>`
+    : `<input type="text" class="title-input plain" ${attrs} value="${esc(value)}">`;
+  return `<div class="fld"><div class="view ${multiline ? 'md' : 'title-view'}" tabindex="0" role="button" aria-label="Edit ${label}" data-placeholder="${esc(placeholder)}">${fieldViewHtml(field, value)}</div>${editor}</div>`;
+}
 
 function fit(el) {
   el.style.height = 'auto';
@@ -724,8 +734,25 @@ document.addEventListener('keydown', (e) => {
   }
 });
 
+document.addEventListener('focusin', (e) => {
+  const view = e.target;
+  if (!view.classList?.contains('view')) return;
+  const editor = view.nextElementSibling;
+  view.hidden = true;
+  editor.hidden = false;
+  editor.focus();
+  if (editor.tagName === 'TEXTAREA') fit(editor);
+});
+
 document.addEventListener('focusout', async (e) => {
   const el = e.target;
+  if (el.dataset?.field) {
+    const view = el.previousElementSibling;
+    const shown = el.dataset.field === 'title' && !el.value.trim() ? el.dataset.orig : el.value;
+    view.innerHTML = fieldViewHtml(el.dataset.field, shown);
+    el.hidden = true;
+    view.hidden = false;
+  }
   if (el.dataset?.field && el.value !== el.dataset.orig) {
     const value = el.dataset.field === 'title' ? el.value.trim() : el.value;
     if (el.dataset.field === 'title' && !value) {
