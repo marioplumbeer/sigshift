@@ -78,7 +78,7 @@ The session ids are given by the agents themselves, so this guards against mista
 
 ## Token usage
 
-Every task read (`get_task`, the web API) includes `usage`: the estimated tokens spent on the task, with a row per model (the exact model id, such as `claude-sonnet-5-5`): input, output, cache read, cache write and total. It is `null` when nothing is recorded.
+Each task page shows the estimated tokens spent on it, with a row per model, and the card shows the total ("No usage recorded" when there is none). Every task read (`get_task`, the web API) includes `usage`: the estimated tokens spent on the task, with a row per model (the exact model id, such as `claude-sonnet-5-5`): input, output, cache read, cache write and total. It is `null` when nothing is recorded.
 
 The numbers are an estimate. The board reads the whole Claude Code transcript of every session linked to the task and adds it up. A session that worked on several tasks counts in full on each of them, so do not add the tasks of one session together.
 

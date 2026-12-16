@@ -244,6 +244,28 @@ setInterval(tickWaitTimers, 1000);
 
 const turnPill = (t) => (t.turn === 'none' ? '' : `<span class="turn ${t.turn}">${TURN_ICON[t.turn]}${TURN_TEXT[t.turn]}</span>`);
 
+// Token counts: 1.2k, 3.4M.
+function fmtTokens(n) {
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k`;
+  return String(n);
+}
+const usageChip = (t) =>
+  t.usage ? `<span class="usagechip" title="Estimated tokens used: ${t.usage.total.toLocaleString()}. ${esc(t.usage.by_model.map((r) => r.model).join(', '))}">~${fmtTokens(t.usage.total)} tokens</span>` : '';
+
+function usageHtml(t) {
+  const u = t.usage;
+  if (!u) return '<section><h2>Usage</h2><p class="note">No usage recorded</p></section>';
+  const pct = (n) => (u.total ? `${Math.round((n / u.total) * 100)}%` : '');
+  const rows = u.by_model
+    .map(
+      (r) => `<tr><td><b>${esc(r.model)}</b></td><td>${fmtTokens(r.input)}</td><td>${fmtTokens(r.output)}</td><td>${fmtTokens(r.cache_read)}</td><td>${fmtTokens(r.cache_write)}</td><td>${pct(r.total)}</td></tr>`,
+    )
+    .join('');
+  return `<section><div class="head" style="display:flex;justify-content:space-between"><h2>Usage (estimate)</h2><span class="note">${u.total.toLocaleString()} tokens</span></div>
+    <div class="usagewrap"><table class="usage"><thead><tr><th>Model</th><th>In</th><th>Out</th><th>Cache read</th><th>Cache write</th><th>Share</th></tr></thead><tbody>${rows}</tbody></table></div></section>`;
+}
+
 // What reviewer agents said about the request that is waiting, and whether one needs you.
 const VERDICT_TEXT = { approve: 'recommends approving', deny: 'recommends sending back' };
 function reviewHtml(t, full = false) {
@@ -341,6 +363,7 @@ function cardHtml(t) {
       <span class="chips">${turnPill(t)}${t.auto_run ? '<span class="chip">Auto-run</span>' : ''}</span>
       ${waitChip(t)}
       ${reviewHtml(t)}
+      ${usageChip(t)}
       ${bar}
       ${line ? `<span class="sub">${esc(cut(line, 140))}</span>` : ''}
       <span class="sub">${esc(meta)}</span>
@@ -483,6 +506,7 @@ function taskHtml(t) {
   const crumb = t.parent ? `<a class="crumb" href="#/task/${t.parent.id}">← ${esc(t.parent.title)}</a>` : '';
   const side = `<aside class="side">
     ${isSub ? '' : sessionCardHtml(t)}
+    ${isSub ? '' : usageHtml(t)}
     <section><div class="head" style="display:flex;justify-content:space-between"><h2>Checklist</h2><span class="note">${t.checklist_progress.done}/${t.checklist_progress.total}</span></div>${itemsHtml(t.checklist, 'checklist')}${addRow('checklist', 'Add a step')}</section>
     ${
       isSub
