@@ -516,8 +516,7 @@ function taskHtml(t) {
               (s) => `<div class="sub-row"><select data-change="sub-status" data-sub="${s.id}" aria-label="Status of ${esc(s.title)}">${['todo', 'doing', 'done'].map((x) => `<option value="${x}"${x === s.status ? ' selected' : ''}>${{ todo: 'To do', doing: 'Doing', done: 'Done' }[x]}</option>`).join('')}</select><a href="#/task/${s.id}">${esc(s.title)}</a><button class="icon-btn" aria-label="Remove ${esc(s.title)}" data-action="remove-sub" data-sub="${s.id}">×</button></div>`,
             )
             .join('')}${addRow('subtask', 'Add a subtask')}</section>`
-    }
-    ${activityHtml(t)}</aside>`;
+    }</aside>`;
 
   return `${header}${track}${attn}<div class="wrap"><div class="main">
     <div>${crumb}<input type="text" class="title-input plain" data-field="title" data-orig="${esc(t.title)}" value="${esc(t.title)}" aria-label="Title"></div>
@@ -526,6 +525,7 @@ function taskHtml(t) {
     <section class="sec"><h2>Acceptance criteria</h2>${itemsHtml(t.criteria, 'criteria')}${addRow('criteria', 'Add a criterion')}</section>
     <section class="sec"><h2>Testing</h2><textarea class="plain" data-field="testing" data-orig="${esc(t.testing)}" aria-label="Testing" placeholder="How we will know it works">${esc(t.testing)}</textarea></section>
     <section class="sec"><h2>Media</h2>${mediaHtml(t)}</section>
+    <div class="sec">${activityHtml(t)}</div>
     <div class="footer-actions"><button class="btn warn small" data-action="delete-task">Delete ${isSub ? 'subtask' : 'task'}</button></div>
   </div>${side}</div>`;
 }
