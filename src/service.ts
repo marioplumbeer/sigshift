@@ -714,10 +714,11 @@ export class Kanban {
       if (r.stage !== 'deploy') {
         throw new KanbanError('invalid', `advance_stage only applies in Deploy. ${this.base(r).next_action}`);
       }
+      const next = m.nextStage('deploy', this.order)!;
       this.db
-        .prepare(`UPDATE tasks SET stage = 'postdeploy', gate = 'working', position = ? WHERE id = ?`)
-        .run(this.nextPosition('postdeploy'), id);
-      this.log(id, actor, 'stage', 'Deployed. Moved to Post-deploy.', sessionName);
+        .prepare(`UPDATE tasks SET stage = ?, gate = 'working', position = ? WHERE id = ?`)
+        .run(next, this.nextPosition(next), id);
+      this.log(id, actor, 'stage', `Deployed. Moved to ${this.labels[next]}.`, sessionName);
       this.touch(id);
     });
     this.changed(id);
