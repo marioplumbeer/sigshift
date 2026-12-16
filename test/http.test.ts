@@ -61,6 +61,8 @@ test('MCP: tools are listed and the full gate loop works end to end', async () =
   assert.match(instructions, /no task\. Create the task first/);
   assert.match(instructions, /call it again straight away/);
   assert.match(instructions, /do not end your turn/i);
+  assert.match(instructions, /reviewer agents may decide/);
+  assert.match(instructions, /use the reviewer prompt/);
   const names = (await client.listTools()).tools.map((t) => t.name).sort();
   assert.deepEqual(names, ['advance_stage', 'attach_media', 'claim_task', 'create_task', 'get_review_context', 'get_task', 'list_boards', 'list_pending_reviews', 'list_tasks', 'log_progress', 'register_reviewer', 'request_approval', 'submit_review', 'update_task', 'wait_for_approval']);
   assert.ok(!names.some((n) => /approve$/.test(n) || n === 'send_back'), 'Claude must have no approve tool');
