@@ -49,11 +49,32 @@ Each task lives on one board, so work can be kept apart (for example a Bugfix bo
 
 ## MCP tools
 
-`list_boards`, `list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`.
+`list_boards`, `list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`. Reviewer tools: `register_reviewer`, `list_pending_reviews`, `get_review_context`, `submit_review`.
 
 The server sends Claude a short set of instructions when a session connects: pick a board, create or find a task, claim it, never start work without a task, and ask for approval at the end of each gated stage. Rules that belong to one person or one agent (for example "this agent works the Bugs board") go in that repository's `CLAUDE.md`, not here.
 
 `claim_task` links the session. Pass `host_session_id` (`$CLAUDE_CODE_HOST_SESSION_ID`, looks like `local_...`) so the board can open the session, and `resume_session_id` (`$CLAUDE_CODE_SESSION_ID`) for `claude --resume`. A task owned by another session is refused unless `swap: true`.
+
+## Agent review
+
+Another agent can check a request and approve it, send it back, or escalate it to you. You decide per board whether that counts.
+
+Set it per board with `PATCH /api/boards/:id` and `{"review_mode": "always"}` or `{"review_mode": "when_escalated"}`. It applies at once, with no restart.
+
+| Setting | What a reviewer's verdict does |
+|---|---|
+| `always` (default) | Nothing moves. The verdict is recorded as a recommendation, and you approve every gate. |
+| `when_escalated` | Approve moves the task on, deny sends the stage back with the reasons, escalate leaves it waiting and records the reason. |
+
+Rules:
+- The agent that asked for an approval can never review it. The board compares session ids and names.
+- A verdict belongs to one request. A verdict for an older request is refused.
+- After 3 agent denials of one stage, a further deny goes to you instead.
+- Your own Approve and Send back always work, and the log shows who decided.
+
+Start a reviewer with the MCP prompt `reviewer` (in Claude Code: `/mcp__sigshift__reviewer`). It registers, lists the pending requests, and checks each one. It uses `register_reviewer`, `list_pending_reviews`, `get_review_context` and `submit_review`; every call after `register_reviewer` carries the token it returned.
+
+The session ids are given by the agents themselves, so this guards against mistakes, not against an agent that invents ids. The web API (what the board page calls) has no login and can still approve.
 
 ## Develop
 
