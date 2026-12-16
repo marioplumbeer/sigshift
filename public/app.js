@@ -1,5 +1,7 @@
 // sigshift UI. Plain JS, no build step. All state lives on the server.
 
+import { renderMarkdown } from './markdown.js';
+
 // Stage ids are fixed. Names come from the server (defaults plus any the user renamed).
 // Order is the workflow: approving a stage moves the task one column to the right.
 const STAGES = [];
@@ -464,7 +466,7 @@ function activityHtml(t) {
     <div class="addrow"><input type="text" data-add="note" placeholder="Add a note" aria-label="Add a note"><button class="btn outline" data-action="add-note">Add</button></div>
     <ul class="log">${t.activity
       .map(
-        (a) => `<li class="${esc(a.actor)}"><div class="who"><b>${esc(WHO[a.actor] || a.actor)}</b>${a.session_name && a.actor === 'claude' ? ` (${esc(a.session_name)})` : ''}, ${esc(ago(a.at))}</div><div>${esc(a.text)}</div></li>`,
+        (a) => `<li class="${esc(a.actor)}"><div class="who"><b>${esc(WHO[a.actor] || a.actor)}</b>${a.session_name && a.actor === 'claude' ? ` (${esc(a.session_name)})` : ''}, ${esc(ago(a.at))}</div><div class="md">${renderMarkdown(a.text)}</div></li>`,
       )
       .join('')}</ul></section>`;
 }
