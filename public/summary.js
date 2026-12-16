@@ -4,6 +4,12 @@
 const ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 const escapeHtml = (s) => s.replace(/[&<>"']/g, (c) => ESCAPES[c]);
 const bold = (s) => s.replace(/\*\*(.+?)\*\*/g, '<b>$1</b>');
+// Code spans are lifted out before bolding, so `**x**` stays literal and bold can wrap code.
+const inline = (s) => {
+  const codes = [];
+  const lifted = s.replace(/`([^`]+)`/g, (_, code) => `\0${codes.push(code) - 1}\0`);
+  return bold(lifted).replace(/\0(\d+)\0/g, (_, i) => `<code>${codes[i]}</code>`);
+};
 const isBullet = (line) => /^\s*- /.test(line);
 
 function blockHtml(lines) {
@@ -15,15 +21,15 @@ function blockHtml(lines) {
     while (i < lines.length && isBullet(lines[i]) === bullets) run.push(lines[i++]);
     out.push(
       bullets
-        ? `<ul>${run.map((l) => `<li>${bold(l.replace(/^\s*- /, ''))}</li>`).join('')}</ul>`
-        : `<p>${run.map(bold).join('<br>')}</p>`,
+        ? `<ul>${run.map((l) => `<li>${inline(l.replace(/^\s*- /, ''))}</li>`).join('')}</ul>`
+        : `<p>${run.map(inline).join('<br>')}</p>`,
     );
   }
   return out.join('');
 }
 
 export function summaryHtml(text) {
-  const clean = escapeHtml(String(text ?? '')).replace(/\r\n?/g, '\n').trim();
+  const clean = escapeHtml(String(text ?? '')).replace(/\r\n?/g, '\n').replace(/\0/g, '').trim();
   if (!clean) return '';
   return clean
     .split(/\n{2,}/)

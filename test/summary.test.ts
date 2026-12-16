@@ -34,6 +34,34 @@ test('html in the summary is escaped', () => {
   assert.equal(summaryHtml('<img src=x onerror=alert(1)> & "q"'), '<p>&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;</p>');
 });
 
+test('text between backticks renders as code', () => {
+  assert.equal(summaryHtml('run `npm test` now'), '<p>run <code>npm test</code> now</p>');
+});
+
+test('bold markers inside backticks stay literal', () => {
+  assert.equal(summaryHtml('`**x**`'), '<p><code>**x**</code></p>');
+});
+
+test('html inside backticks is escaped', () => {
+  assert.equal(summaryHtml('`<b>&</b>`'), '<p><code>&lt;b&gt;&amp;&lt;/b&gt;</code></p>');
+});
+
+test('bold and code sit side by side in a bullet', () => {
+  assert.equal(summaryHtml('- **Files:** `a.js`'), '<ul><li><b>Files:</b> <code>a.js</code></li></ul>');
+});
+
+test('bold can wrap code', () => {
+  assert.equal(summaryHtml('**Files (branch `a/b`):**'), '<p><b>Files (branch <code>a/b</code>):</b></p>');
+});
+
+test('a null character in the text cannot forge a code span', () => {
+  assert.equal(summaryHtml('\x000\x00 and `x`'), '<p>0 and <code>x</code></p>');
+});
+
+test('a backtick without a pair stays as typed', () => {
+  assert.equal(summaryHtml('a ` b'), '<p>a ` b</p>');
+});
+
 test('an empty summary renders nothing', () => {
   assert.equal(summaryHtml(undefined), '');
 });
