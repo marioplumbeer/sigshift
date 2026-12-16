@@ -102,9 +102,6 @@ label.row { display: flex; align-items: center; gap: 8px; min-height: 44px; curs
 .stagebar > div.past { border-top-color: var(--text-2); }
 .stagebar b { display: block; }
 .stagebar small { display: flex; align-items: center; gap: 6px; color: var(--text-3); min-height: 20px; }
-.attn { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin: 8px 0 0; padding: 14px 24px; background: var(--warn-bg); border-top: 1px solid var(--warn-line); border-bottom: 1px solid var(--warn-line); color: var(--warn-text); }
-.attn.info { background: var(--info-bg); border-color: var(--info-line); color: var(--info-text); }
-.attn .msg { flex: 1 1 280px; min-width: 0; }
 .wrap { display: flex; flex-wrap: wrap; gap: 32px 48px; max-width: 1200px; margin: 0 auto; padding: 24px 24px 64px; }
 .main { flex: 999 1 480px; min-width: 0; display: flex; flex-direction: column; gap: 28px; }
 .side { flex: 1 1 280px; min-width: 260px; max-width: 100%; display: flex; flex-direction: column; gap: 24px; }
@@ -245,7 +242,6 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
   .stagebar { flex-wrap: nowrap; overflow-x: auto; padding: 12px 16px 8px; scrollbar-width: none; }
   .stagebar::-webkit-scrollbar { display: none; }
   .stagebar > div { flex: 0 0 104px; }
-  .attn { padding: 12px 16px; }
   .log .pending .btns .btn { flex: 1 1 auto; }
   .title-input { font-size: 22px; min-height: 48px; }
   .wrap { gap: 24px; }

@@ -512,11 +512,6 @@ function taskHtml(t) {
         return `<div class="${cls}"><b>${label}</b><small>${gated && k !== 'none' ? ICON[k] + MARK_TEXT[k] : gated ? ICON.none : ''}</small></div>`;
       }).join('')}</div>`;
 
-  const attn =
-    !isSub && t.gate === 'changes_requested' && t.stage !== 'backlog'
-      ? `<div class="attn info"><div class="msg"><b>Sent back to ${esc(t.stage_label)}.</b><div>${esc(t.feedback)}</div></div></div>`
-      : '';
-
   const crumb = t.parent ? `<a class="crumb" href="#/task/${t.parent.id}">← ${esc(t.parent.title)}</a>` : '';
   const side = `<aside class="side">
     ${isSub ? '' : sessionCardHtml(t)}
@@ -532,7 +527,7 @@ function taskHtml(t) {
             .join('')}${addRow('subtask', 'Add a subtask')}</section>`
     }</aside>`;
 
-  return `${header}${track}${attn}<div class="wrap"><div class="main">
+  return `${header}${track}<div class="wrap"><div class="main">
     <div>${crumb}<input type="text" class="title-input plain" data-field="title" data-orig="${esc(t.title)}" value="${esc(t.title)}" aria-label="Title"></div>
     <section class="sec"><h2>Problem</h2><textarea class="plain" data-field="problem" data-orig="${esc(t.problem)}" aria-label="Problem" placeholder="What is wrong, and why it matters">${esc(t.problem)}</textarea></section>
     <section class="sec"><h2>Solution</h2><textarea class="plain" data-field="solution" data-orig="${esc(t.solution)}" aria-label="Solution" placeholder="What will change">${esc(t.solution)}</textarea></section>
