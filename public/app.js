@@ -19,6 +19,8 @@ const $app = document.getElementById('app');
 const $dialog = document.getElementById('dialog');
 const $toast = document.getElementById('toast');
 
+import { summaryHtml } from './summary.js';
+
 // ---------- helpers ----------
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -497,7 +499,7 @@ function taskHtml(t) {
 
   let attn = '';
   if (!isSub && t.waiting_for_you) {
-    attn = `<div class="attn"><div class="msg"><b>${esc(t.stage_label)} finished. Approve to move to ${esc(next[1])}.</b>${t.summary ? `<div>${esc(t.summary)}</div>` : ''}${reviewHtml(t, true)}</div>
+    attn = `<div class="attn"><div class="msg"><b>${esc(t.stage_label)} finished. Approve to move to ${esc(next[1])}.</b>${t.summary ? `<div class="summary">${summaryHtml(t.summary)}</div>` : ''}${reviewHtml(t, true)}</div>
       <div class="btns">${t.session?.open_url ? `<a class="btn warn" href="${esc(t.session.open_url)}">Open session</a>` : ''}
       <button class="btn warn" data-action="send-back">Send back</button>
       <button class="btn primary" data-action="approve" data-id="${t.id}">Approve ${esc(t.stage_label.toLowerCase())}</button></div></div>`;
