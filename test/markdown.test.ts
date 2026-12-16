@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderMarkdown } from '../public/markdown.js';
+import { renderMarkdown, renderInlineMarkdown } from '../public/markdown.js';
 
 test('a note shows bold text and inline code', () => {
   assert.equal(renderMarkdown('Build **finished** in `src/app.ts`'), '<p>Build <strong>finished</strong> in <code>src/app.ts</code></p>');
@@ -26,4 +26,25 @@ test('HTML typed in a note is shown as text', () => {
 
 test('a note separates paragraphs and keeps single line breaks', () => {
   assert.equal(renderMarkdown('a\nb\n\nc'), '<p>a<br>b</p><p>c</p>');
+});
+
+test('a card line flows on one line with bold and code', () => {
+  assert.equal(renderInlineMarkdown('**Files (`a.js`):**\n\n- one\n- two'), '<strong>Files (<code>a.js</code>):</strong> • one • two');
+});
+
+test('a card line drops heading marks and code fences', () => {
+  assert.equal(renderInlineMarkdown('## Title\n```\nnpm test\n```'), 'Title npm test');
+});
+
+test('a card line shows a link as its label only', () => {
+  assert.equal(renderInlineMarkdown('see [the PR](https://x.test/1) now'), 'see the PR now');
+});
+
+test('a card line escapes html', () => {
+  assert.equal(renderInlineMarkdown('<img onerror=x> `<b>`'), '&lt;img onerror=x&gt; <code>&lt;b&gt;</code>');
+});
+
+test('an empty card line renders nothing', () => {
+  assert.equal(renderInlineMarkdown(''), '');
+  assert.equal(renderInlineMarkdown(undefined), '');
 });

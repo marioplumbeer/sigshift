@@ -1,6 +1,6 @@
 // sigshift UI. Plain JS, no build step. All state lives on the server.
 
-import { renderMarkdown } from './markdown.js';
+import { renderMarkdown, renderInlineMarkdown } from './markdown.js';
 
 // Stage ids are fixed. Names come from the server (defaults plus any the user renamed).
 // Order is the workflow: approving a stage moves the task one column to the right.
@@ -369,7 +369,7 @@ function cardHtml(t) {
       ${reviewHtml(t)}
       ${usageChip(t)}
       ${bar}
-      ${line ? `<span class="sub">${esc(cut(line, 140))}</span>` : ''}
+      ${line ? `<span class="sub">${renderInlineMarkdown(line)}</span>` : ''}
       <span class="sub">${esc(meta)}</span>
       ${marks}
     </button>${actions}</article>`;
