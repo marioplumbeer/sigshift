@@ -212,6 +212,26 @@ const TURN_ICON = {
   claude: '<svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1.5l1.5 4.2 4.2 1.5-4.2 1.5L8 12.9 6.5 8.7 2.3 7.2l4.2-1.5z" fill="currentColor"/><path d="M12.6 10.6l.6 1.6 1.6.6-1.6.6-.6 1.6-.6-1.6-1.6-.6 1.6-.6z" fill="currentColor"/></svg>',
 };
 const TURN_TEXT = { you: 'Your turn', claude: "Claude's turn" };
+// How long a task has waited for approval, and whether Claude is still inside wait_for_approval.
+function fmtWait(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60;
+  return h ? `${h}h ${String(m).padStart(2, '0')}m` : m ? `${m}m ${String(r).padStart(2, '0')}s` : `${r}s`;
+}
+const waitChip = (t) =>
+  t.waiting_ms == null
+    ? ''
+    : `<span class="waitchip ${t.listening ? 'live' : 'idle'}" data-wait-ms="${Math.round(t.waiting_ms)}" data-wait-t0="${Date.now()}">
+        <span class="dot" aria-hidden="true"></span><b class="timer">${fmtWait(t.waiting_ms)}</b>
+        <span>${t.listening ? 'Claude is waiting for you' : 'Claude stopped waiting. Open its session'}</span></span>`;
+function tickWaitTimers() {
+  const now = Date.now();
+  document.querySelectorAll('[data-wait-ms]').forEach((el) => {
+    el.querySelector('.timer').textContent = fmtWait(Number(el.dataset.waitMs) + now - Number(el.dataset.waitT0));
+  });
+}
+setInterval(tickWaitTimers, 1000);
+
 const turnPill = (t) => (t.turn === 'none' ? '' : `<span class="turn ${t.turn}">${TURN_ICON[t.turn]}${TURN_TEXT[t.turn]}</span>`);
 
 const MARK_TEXT = { you: 'You approved', auto: 'Auto-approved', wait: 'Waiting for you', none: '' };
@@ -294,6 +314,7 @@ function cardHtml(t) {
     <button class="body" data-action="open" data-id="${t.id}">
       <span class="title">${esc(t.title)}</span>
       <span class="chips">${turnPill(t)}${t.auto_run ? '<span class="chip">Auto-run</span>' : ''}</span>
+      ${waitChip(t)}
       ${bar}
       ${line ? `<span class="sub">${esc(cut(line, 140))}</span>` : ''}
       <span class="sub">${esc(meta)}</span>
@@ -405,7 +426,7 @@ function taskHtml(t) {
   const next = STAGES[idx + 1];
   const header = `<header class="topbar">
     <button class="link" data-action="back">${isSub ? 'Back to task' : 'Back to board'}</button>
-    <span class="note">Task ${t.id} · ${esc(t.board)}</span>${turnPill(t)}<span style="margin-right:auto"></span>
+    <span class="note">Task ${t.id} · ${esc(t.board)}</span>${turnPill(t)}${waitChip(t)}<span style="margin-right:auto"></span>
     ${
       isSub
         ? ''

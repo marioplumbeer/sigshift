@@ -51,6 +51,8 @@ Each task lives on one board, so work can be kept apart (for example a Bugfix bo
 
 `list_boards`, `list_tasks`, `get_task`, `create_task`, `update_task`, `claim_task`, `log_progress`, `attach_media`, `request_approval`, `wait_for_approval`, `advance_stage`. Reviewer tools: `register_reviewer`, `list_pending_reviews`, `get_review_context`, `submit_review`.
 
+The server sends Claude a short set of instructions when a session connects: pick a board, create or find a task, claim it, never start work without a task, and ask for approval at the end of each gated stage. Rules that belong to one person or one agent (for example "this agent works the Bugs board") go in that repository's `CLAUDE.md`, not here.
+
 `claim_task` links the session. Pass `host_session_id` (`$CLAUDE_CODE_HOST_SESSION_ID`, looks like `local_...`) so the board can open the session, and `resume_session_id` (`$CLAUDE_CODE_SESSION_ID`) for `claude --resume`. A task owned by another session is refused unless `swap: true`.
 
 ## Agent review
