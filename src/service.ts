@@ -771,6 +771,17 @@ export class Kanban {
     return this.view(id);
   }
 
+  /** Mario's decision typed in the Claude chat, relayed by the agent. His verbatim words are logged next to the gate move. */
+  decideInChat(id: number, decision: 'approve' | 'send_back', quote: string, note: string | undefined, sessionName?: string | null) {
+    const words = clean(quote ?? '', 'quote', 2000).trim();
+    if (!words) throw new KanbanError('invalid', "A quote of Mario's chat message is required.");
+    if (decision === 'approve') this.approve(id, 'you');
+    else this.sendBack(id, note || words);
+    this.log(id, 'you', 'gate', `Decided in Claude chat: "${words}"`, sessionName);
+    this.changed(id);
+    return this.view(id);
+  }
+
   sendBack(id: number, note: string, by?: string) {
     const body = clean(note ?? '', 'note', 5000).trim();
     if (!body) throw new KanbanError('invalid', 'A note is required when sending a task back.');

@@ -459,3 +459,35 @@ test('advance_stage moves a task to Post-deploy when the default order is kept',
   assert.equal(k.view(t.id).stage, 'deploy');
   assert.equal(k.advanceStage(t.id, 'claude').stage, 'postdeploy');
 });
+
+test('a decision typed in Claude chat approves the gate and logs Mario\'s words', () => {
+  const k = fresh();
+  const t = k.createTask({ title: 'Task' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  k.requestApproval(t.id, 'plan', 'claude');
+  const v = k.decideInChat(t.id, 'approve', 'approve, go ahead', undefined, A.name);
+  assert.equal(v.stage, 'build');
+  assert.equal(v.marks.design, 'you');
+  assert.match(v.activity[0]!.text, /Decided in Claude chat: "approve, go ahead"/);
+});
+
+test('a chat send-back uses the note, or the quote when there is no note', () => {
+  const k = fresh();
+  const t = k.createTask({ title: 'Task' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  k.requestApproval(t.id, '', 'claude');
+  assert.equal(k.decideInChat(t.id, 'send_back', 'send back: too big', 'split it', A.name).feedback, 'split it');
+  k.requestApproval(t.id, '', 'claude');
+  assert.equal(k.decideInChat(t.id, 'send_back', 'send back: too big', undefined, A.name).feedback, 'send back: too big');
+});
+
+test('a chat decision is refused when the board already decided, or when there is no quote', () => {
+  const k = fresh();
+  const t = k.createTask({ title: 'Task' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  throwsCode(() => k.decideInChat(t.id, 'approve', 'approve', undefined), 'conflict');
+  k.requestApproval(t.id, '', 'claude');
+  throwsCode(() => k.decideInChat(t.id, 'approve', '  ', undefined), 'invalid');
+  k.approve(t.id, 'you');
+  throwsCode(() => k.decideInChat(t.id, 'approve', 'approve', undefined), 'conflict');
+});
