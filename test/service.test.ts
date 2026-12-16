@@ -431,3 +431,31 @@ test('wait timer: waiting_since and listening follow the approval wait', async (
   k.requestApproval(t2.id, 'redone', 'claude');
   assert.ok(k.view(t2.id).waiting_ms! < 100);
 });
+
+test('advance_stage moves a task to the column after Deploy in the saved order', () => {
+  const k = fresh();
+  k.setColumns({ order: ['backlog', 'design', 'build', 'deploy', 'evals', 'review', 'postdeploy', 'done'] });
+  const t = k.createTask({ title: 'Order' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  for (let i = 0; i < 2; i++) {
+    k.requestApproval(t.id, '', 'claude');
+    k.approve(t.id, 'you');
+  }
+  assert.equal(k.view(t.id).stage, 'deploy');
+  const moved = k.advanceStage(t.id, 'claude');
+  assert.equal(moved.stage, 'evals');
+  assert.equal(moved.gate, 'working');
+  assert.match(k.view(t.id).next_action, /request_approval/);
+});
+
+test('advance_stage moves a task to Post-deploy when the default order is kept', () => {
+  const k = fresh();
+  const t = k.createTask({ title: 'Default order' }, 'claude');
+  k.claim(t.id, A, {}, 'claude');
+  for (let i = 0; i < 4; i++) {
+    k.requestApproval(t.id, '', 'claude');
+    k.approve(t.id, 'you');
+  }
+  assert.equal(k.view(t.id).stage, 'deploy');
+  assert.equal(k.advanceStage(t.id, 'claude').stage, 'postdeploy');
+});
