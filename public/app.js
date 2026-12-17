@@ -25,7 +25,6 @@ import { fieldViewHtml } from './fields.js';
 // ---------- helpers ----------
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
-const cut = (s, n) => (s.length > n ? s.slice(0, n - 1) + '…' : s);
 
 function ago(iso) {
   const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
@@ -273,15 +272,14 @@ function usageHtml(t) {
 
 // What reviewer agents said about the request that is waiting, and whether one needs you.
 const VERDICT_TEXT = { approve: 'recommends approving', deny: 'recommends sending back' };
-function reviewHtml(t, full = false) {
+function reviewHtml(t) {
   const r = t.review;
   if (!r) return '';
-  const max = full ? 800 : 90;
   const parts = [];
-  if (r.escalated_reason) parts.push(`<span class="reviewchip needs"><b>Needs you:</b> ${esc(cut(r.escalated_reason, max))}</span>`);
+  if (r.escalated_reason) parts.push(`<span class="reviewchip needs"><b>Needs you:</b> ${renderInlineMarkdown(r.escalated_reason)}</span>`);
   const advice = r.reviews.filter((v) => v.effect === 'advisory');
   const last = advice[advice.length - 1];
-  if (last) parts.push(`<span class="reviewchip"><b>${esc(last.reviewer)} ${VERDICT_TEXT[last.verdict] || last.verdict}:</b> ${esc(cut(last.reasons, max))}</span>`);
+  if (last) parts.push(`<span class="reviewchip"><b>${esc(last.reviewer)} ${VERDICT_TEXT[last.verdict] || last.verdict}:</b> ${renderInlineMarkdown(last.reasons)}</span>`);
   if (!parts.length && r.reviewers_decide) parts.push('<span class="reviewchip quiet">A reviewer agent may decide first</span>');
   return `<span class="reviews">${parts.join('')}</span>`;
 }
@@ -364,7 +362,7 @@ function cardHtml(t) {
     : '';
   return `<article class="card${waiting ? ' waiting' : ''}" draggable="true" data-card="${t.id}">
     <button class="body" data-action="open" data-id="${t.id}">
-      <span class="title">${esc(t.title)}</span>
+      <span class="title">${renderInlineMarkdown(t.title)}</span>
       <span class="chips">${turnPill(t)}${t.auto_run ? '<span class="chip">Auto-run</span>' : ''}</span>
       ${waitChip(t)}
       ${reviewHtml(t)}
@@ -413,7 +411,7 @@ function boardHtml() {
 function itemsHtml(list, kind) {
   return list
     .map(
-      (i) => `<div class="item"><label><input type="checkbox" data-change="item" data-item="${i.id}"${i.done ? ' checked' : ''}><span class="${i.done ? 'done' : ''}">${esc(i.text)}</span></label><button class="icon-btn" aria-label="Remove" data-action="remove-item" data-item="${i.id}">×</button></div>`,
+      (i) => `<div class="item"><label><input type="checkbox" data-change="item" data-item="${i.id}"${i.done ? ' checked' : ''}><span class="${i.done ? 'done' : ''}">${renderInlineMarkdown(i.text)}</span></label><button class="icon-btn" aria-label="Remove" data-action="remove-item" data-item="${i.id}">×</button></div>`,
     )
     .join('');
 }
@@ -471,7 +469,7 @@ const WAITING_BUTTONS = (t) => `<div class="btns">${t.session?.open_url ? `<a cl
 // The request that is waiting for the user carries the decision, so the buttons sit next to what is being approved.
 function pendingEntryHtml(t, body) {
   return `<li class="claude pending" id="pending-approval"><div class="pending-label">Waiting for your approval</div>
-    <div class="md">${body}</div>${reviewHtml(t, true)}${WAITING_BUTTONS(t)}</li>`;
+    <div class="md">${body}</div>${reviewHtml(t)}${WAITING_BUTTONS(t)}</li>`;
 }
 
 function activityHtml(t) {
@@ -523,7 +521,7 @@ function taskHtml(t) {
         ? ''
         : `<section><h2>Subtasks</h2>${t.subtasks
             .map(
-              (s) => `<div class="sub-row"><select data-change="sub-status" data-sub="${s.id}" aria-label="Status of ${esc(s.title)}">${['todo', 'doing', 'done'].map((x) => `<option value="${x}"${x === s.status ? ' selected' : ''}>${{ todo: 'To do', doing: 'Doing', done: 'Done' }[x]}</option>`).join('')}</select><a href="#/task/${s.id}">${esc(s.title)}</a><button class="icon-btn" aria-label="Remove ${esc(s.title)}" data-action="remove-sub" data-sub="${s.id}">×</button></div>`,
+              (s) => `<div class="sub-row"><select data-change="sub-status" data-sub="${s.id}" aria-label="Status of ${esc(s.title)}">${['todo', 'doing', 'done'].map((x) => `<option value="${x}"${x === s.status ? ' selected' : ''}>${{ todo: 'To do', doing: 'Doing', done: 'Done' }[x]}</option>`).join('')}</select><a href="#/task/${s.id}">${renderInlineMarkdown(s.title)}</a><button class="icon-btn" aria-label="Remove ${esc(s.title)}" data-action="remove-sub" data-sub="${s.id}">×</button></div>`,
             )
             .join('')}${addRow('subtask', 'Add a subtask')}</section>`
     }</aside>`;

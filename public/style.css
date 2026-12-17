@@ -141,7 +141,7 @@ details .stack { display: flex; flex-direction: column; gap: 8px; padding-bottom
 .md ul { list-style: disc; }
 .md ol { list-style: decimal; }
 .md li { list-style: inherit; }
-.md code, .card .sub code, .view code { background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 0.92em; }
+.md code, .card .sub code, .view code, .item code, .reviewchip code { background: var(--page); border: 1px solid var(--line); border-radius: 4px; padding: 1px 5px; font-size: 0.92em; }
 .md pre { background: var(--page); border: 1px solid var(--line); border-radius: 8px; padding: 10px; overflow-x: auto; }
 .md pre code { border: 0; padding: 0; background: none; }
 .md .table-wrap { overflow-x: auto; }
@@ -275,6 +275,7 @@ dialog .hint { margin: 0; color: var(--text-2); font-size: 13px; }
 .reviewchip { font-size: 12px; line-height: 1.35; padding: 5px 9px; border-radius: 10px; border: 1px solid var(--info-line); background: var(--info-bg); color: var(--info-text); text-align: left; }
 .reviewchip.needs { border-color: var(--warn-line); background: var(--warn-bg); color: var(--warn-text); }
 .reviewchip.quiet { border-style: dashed; background: none; color: var(--text-3); }
+.card .reviewchip { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .log .pending .reviews { margin-top: 8px; }
 .boardbox { display: flex; flex-direction: column; gap: 6px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
 .hitl { display: flex; align-items: center; gap: 10px; font-size: 13px; color: var(--text-3); }
