@@ -490,4 +490,20 @@ test('a chat decision is refused when the board already decided, or when there i
   throwsCode(() => k.decideInChat(t.id, 'approve', '  ', undefined), 'invalid');
   k.approve(t.id, 'you');
   throwsCode(() => k.decideInChat(t.id, 'approve', 'approve', undefined), 'conflict');
+  assert.equal(k.view(t.id).activity.filter((a: any) => a.text.includes('Decided in Claude chat')).length, 0);
+});
+
+test('a session woken by a chat decision already sees the quote line', () => {
+  for (const decision of ['approve', 'send_back'] as const) {
+    const k = fresh();
+    const t = k.createTask({ title: 'Task' }, 'claude');
+    k.claim(t.id, A, {}, 'claude');
+    k.requestApproval(t.id, '', 'claude');
+    let seenOnWake: string[] | null = null;
+    k.events.on('change', (e: { taskId: number }) => {
+      if (e.taskId === t.id && !seenOnWake) seenOnWake = k.view(t.id).activity.map((a: any) => a.text);
+    });
+    k.decideInChat(t.id, decision, 'my own words', 'a note', A.name);
+    assert.ok(seenOnWake!.includes('Decided in Claude chat: "my own words"'), decision);
+  }
 });

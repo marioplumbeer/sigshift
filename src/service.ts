@@ -13,6 +13,9 @@ import type { Actor, Stage } from './machine.ts';
 
 type Row = Record<string, any>;
 
+/** Mario's chat words, logged in the same transaction as the decision so a waiting session never reads one without the other. */
+type ChatQuote = { quote: string; sessionName?: string | null };
+
 export type ErrorCode = 'not_found' | 'invalid' | 'conflict' | 'forbidden';
 
 export class KanbanError extends Error {
@@ -243,6 +246,10 @@ export class Kanban {
     this.db
       .prepare('INSERT INTO activity (task_id, at, actor, session_name, kind, text) VALUES (?,?,?,?,?,?)')
       .run(taskId, this.now(), actor, sessionName ?? null, kind, text);
+  }
+
+  private logChatQuote(id: number, chat: ChatQuote) {
+    this.log(id, 'you', 'gate', `Decided in Claude chat: "${chat.quote}"`, chat.sessionName);
   }
 
   private touch(id: number) {
@@ -748,7 +755,7 @@ export class Kanban {
   }
 
   /** Approve the current gate. `actor` is 'you' (Mario's click), 'auto' (Auto-run) or 'agent' (a reviewer, named in `by`). */
-  approve(id: number, actor: 'you' | 'auto' | 'agent', by?: string) {
+  approve(id: number, actor: 'you' | 'auto' | 'agent', by?: string, chat?: ChatQuote) {
     tx(this.db, () => {
       const r = this.topLevel(id);
       const stage = r.stage as Stage;
@@ -764,6 +771,7 @@ export class Kanban {
         .run(next, this.nextPosition(next), id);
       const who = actor === 'you' ? 'Mario approved' : actor === 'agent' ? `Reviewer "${by}" approved` : 'Auto-run approved';
       this.log(id, actor, 'gate', `${who} ${this.labels[stage]}. Moved to ${this.labels[next]}.`, actor === 'agent' ? by : null);
+      if (chat) this.logChatQuote(id, chat);
       this.requests.close(id, 'approved');
       this.touch(id);
     });
@@ -775,14 +783,11 @@ export class Kanban {
   decideInChat(id: number, decision: 'approve' | 'send_back', quote: string, note: string | undefined, sessionName?: string | null) {
     const words = clean(quote ?? '', 'quote', 2000).trim();
     if (!words) throw new KanbanError('invalid', "A quote of Mario's chat message is required.");
-    if (decision === 'approve') this.approve(id, 'you');
-    else this.sendBack(id, note || words);
-    this.log(id, 'you', 'gate', `Decided in Claude chat: "${words}"`, sessionName);
-    this.changed(id);
-    return this.view(id);
+    const chat = { quote: words, sessionName };
+    return decision === 'approve' ? this.approve(id, 'you', undefined, chat) : this.sendBack(id, note || words, undefined, chat);
   }
 
-  sendBack(id: number, note: string, by?: string) {
+  sendBack(id: number, note: string, by?: string, chat?: ChatQuote) {
     const body = clean(note ?? '', 'note', 5000).trim();
     if (!body) throw new KanbanError('invalid', 'A note is required when sending a task back.');
     tx(this.db, () => {
@@ -805,6 +810,7 @@ export class Kanban {
         `${by ? `Reviewer "${by}"` : 'Mario'} sent ${this.labels[stage]} back to ${this.labels[target]}: ${body}`,
         by ?? null,
       );
+      if (chat) this.logChatQuote(id, chat);
       this.requests.close(id, 'denied');
       this.touch(id);
     });
